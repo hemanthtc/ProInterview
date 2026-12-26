@@ -1,27 +1,38 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { Mic, Video, VideoOff, PhoneOff, Send, Volume2, Loader2, AlertTriangle, ShieldAlert, Pause, Code as CodeIcon, PenTool, MessageSquare, Save, Download, Sun, Moon, Eye, Film, Share2, Play, ChevronDown, ChevronUp, Maximize2, Minimize2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { getStorageItem, getInterviewResumeText, setStorageItem, removeStorageItem } from "../../utils/storage";
 import { computeFinalInterviewScore } from "../../utils/scoring";
-import SessionRecorder from "../../components/SessionRecorder";
+const SessionRecorder = dynamic(() => import("../../components/SessionRecorder"), { ssr: false });
 import VoiceCoachPanel from "../../components/VoiceCoachPanel";
 import { analyzeUtterance, mergeCoachStats, endCallHabits, type VoiceCoachSnapshot } from "../../utils/voiceCoach";
 import { syncSessionsToCloud } from "../../utils/cloudSync";
 import { buildSpacedDrills } from "../../utils/spacedDrills";
 import { resolveCompanyBank } from "../../data/companyBanks";
 import { speakInterviewText, stopSpeechInterviewText } from "../../utils/speakInterview";
-import RealisticHumanRenderer from "@/components/Avatar/RealisticHumanRenderer";
+const RealisticHumanRenderer = dynamic(
+    () => import("@/components/Avatar/RealisticHumanRenderer"),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="w-full h-full flex items-center justify-center bg-[#0a0a14] text-indigo-300/70 text-xs font-medium">
+                Loading 3D avatar...
+            </div>
+        ),
+    }
+);
 import { useAvatarSpeech } from "@/hooks/useAvatarSpeech";
 import InteractiveWhiteboard, { type InteractiveWhiteboardHandle } from "@/components/system-design/InteractiveWhiteboard";
 import type { BoardShape } from "@/utils/systemDesignBoard";
 import { detectInterfaceIssue } from "../../utils/interviewIssueDetector";
-import ReportIssueModal from "../../components/interview/ReportIssueModal";
-import { captureInterviewRoomScreenshot, preloadScreenCapture } from "../../utils/interviewScreenCapture";
+const ReportIssueModal = dynamic(() => import("../../components/interview/ReportIssueModal"), { ssr: false });
+import { captureInterviewRoomScreenshot } from "../../utils/interviewScreenCapture";
 
 export default function InterviewRoom() {
     const router = useRouter();
@@ -55,6 +66,19 @@ export default function InterviewRoom() {
     const [isListening, setIsListening] = useState(false);
     const [isCallEnded, setIsCallEnded] = useState(false);
     const isCallEndedRef = useRef(false);
+    const hasStartedInterviewRef = useRef(false);
+    const networkErrorCountRef = useRef(0);
+    const micRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [isDesktopViewport, setIsDesktopViewport] = useState<boolean | null>(null);
+
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const mq = window.matchMedia("(min-width: 1024px)");
+        const update = () => setIsDesktopViewport(mq.matches);
+        update();
+        mq.addEventListener("change", update);
+        return () => mq.removeEventListener("change", update);
+    }, []);
     const [theme, setTheme] = useState<"dark" | "light" | "eyeprotect">("dark");
     const [userInput, setUserInput] = useState("");
     const [resumeText, setResumeText] = useState("");
@@ -105,17 +129,18 @@ export default function InterviewRoom() {
         avatarSpeechRef.current = avatarSpeech;
     }, [avatarSpeech]);
 
+    const setAvatarState = avatarSpeech.setState;
     useEffect(() => {
         if (isSpeaking) {
-            avatarSpeech.setState("speaking");
+            setAvatarState("speaking");
         } else if (isLoading) {
-            avatarSpeech.setState("thinking");
+            setAvatarState("thinking");
         } else if (isListening) {
-            avatarSpeech.setState("listening");
+            setAvatarState("listening");
         } else {
-            avatarSpeech.setState("idle");
+            setAvatarState("idle");
         }
-    }, [isSpeaking, isLoading, isListening, avatarSpeech]);
+    }, [isSpeaking, isLoading, isListening, setAvatarState]);
 
     const startSessionRecording = useCallback((stream: MediaStream) => {
         try {
@@ -333,6 +358,11 @@ export default function InterviewRoom() {
             }
         }
 
+        if (micRestartTimerRef.current) {
+            clearTimeout(micRestartTimerRef.current);
+            micRestartTimerRef.current = null;
+        }
+        isListeningRef.current = false;
         if (recognitionRef.current) {
             try {
                 recognitionRef.current.stop();
@@ -355,7 +385,6 @@ export default function InterviewRoom() {
     }, [isCallEnded, terminatedForCheating, stopInterviewRuntime]);
 
     useEffect(() => {
-        preloadScreenCapture();
         const isLoggedIn = getStorageItem("userLoggedIn") === "true";
         if (!isLoggedIn) {
             router.push("/login?redirect=/interview");
@@ -494,9 +523,14 @@ export default function InterviewRoom() {
                 if (err === "no-speech" || err === "aborted") {
                     return;
                 }
-                if (err === "not-allowed" || err === "audio-capture") {
+                if (err === "not-allowed" || err === "audio-capture" || err === "network") {
                     setIsListening(false);
                     isListeningRef.current = false;
+                    try { recognitionRef.current?.stop(); } catch {}
+                    if (err === "network") {
+                        setIssueNotice("Voice recognition lost connection to the browser speech service. Please type your answer or retry the mic.");
+                        setTimeout(() => setIssueNotice(""), 6000);
+                    }
                     return;
                 }
                 console.warn("Speech recognition notice:", err);
@@ -530,8 +564,11 @@ export default function InterviewRoom() {
                 removeStorageItem("resumeFromPaused"); // consume it
                 setIsLoading(false);
                 
-                // Prompt AI to continue
-                triggerAiResponse(parsed.resumeText || text, parsed.messages || [], "I am back, please continue the interview from where we left off.", getStorageItem("interviewType") || "realistic");
+                // Prompt AI to continue (guarded against React Strict Mode double-mount)
+                if (!hasStartedInterviewRef.current) {
+                    hasStartedInterviewRef.current = true;
+                    triggerAiResponse(parsed.resumeText || text, parsed.messages || [], "I am back, please continue the interview from where we left off.", getStorageItem("interviewType") || "realistic");
+                }
                 
                 return () => { isMounted = false; stopFaceDetection(); window.speechSynthesis.cancel(); };
             }
@@ -548,7 +585,10 @@ export default function InterviewRoom() {
             : typeText === "technical"
             ? `Please start the technical interview by welcoming me. You will conduct a highly technical interview focusing strictly on coding, architecture, and logic matching the engineering standards of ${targetCompanyTxt}. I am specifically applying for the role(s) of: ${roleText}. Adjust the technical difficulty and depth of your questions to a strictly ${levelText} level.`
             : `Please start the realistic company interview by welcoming me. You will conduct a full-spectrum interview consisting of behavioral questions, experience deep-dives based on my resume, and real-world scenarios, just like a real company interviewer. I am specifically applying for the role(s) of: ${roleText}. Adjust the difficulty of your questions to a strictly ${levelText} level.`;
-        triggerAiResponse(text || "", [], firstMessage, typeText);
+        if (!hasStartedInterviewRef.current) {
+            hasStartedInterviewRef.current = true;
+            triggerAiResponse(text || "", [], firstMessage, typeText);
+        }
 
         return () => {
             isMounted = false;
@@ -735,6 +775,17 @@ export default function InterviewRoom() {
         isListeningRef.current = isListening;
     }, [userInput, messages, isLoading, resumeText, isListening]);
 
+    const annotatedTranscriptHtml = useMemo(() => {
+        if (!finalScores?.annotatedTranscript) return "";
+        const raw =
+            typeof finalScores.annotatedTranscript === "string"
+                ? finalScores.annotatedTranscript
+                : Array.isArray(finalScores.annotatedTranscript)
+                ? (finalScores.annotatedTranscript as unknown[]).join("\n\n")
+                : String(finalScores.annotatedTranscript || "");
+        return DOMPurify.sanitize(String(marked.parse(raw, { gfm: true, breaks: true })));
+    }, [finalScores?.annotatedTranscript]);
+
     const handleSendMessage = async (forceText?: string, attachment?: string) => {
         const textToSend = forceText !== undefined ? forceText : userInputRef.current;
         if (!textToSend.trim() && !attachment) return;
@@ -767,6 +818,11 @@ export default function InterviewRoom() {
         const newHistory = [...messagesRef.current, { role: "user" as const, content: textToSend.trim(), attachment }];
         setMessages(newHistory);
         setUserInput("");
+        if (micRestartTimerRef.current) {
+            clearTimeout(micRestartTimerRef.current);
+            micRestartTimerRef.current = null;
+        }
+        isListeningRef.current = false;
         setIsListening(false);
         if (recognitionRef.current) {
             try { recognitionRef.current.stop(); } catch { }
@@ -826,24 +882,114 @@ export default function InterviewRoom() {
         await triggerAiResponse(resumeTextRef.current, messagesRef.current, promptText, undefined, attachment);
     };
 
-    // Update recognition callbacks every render for fresh refs
+    const createSpeechRecognition = useCallback(() => {
+        if (typeof window === "undefined") return null;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const SpeechRecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SpeechRecognitionCtor) return null;
+        const instance = new SpeechRecognitionCtor();
+        instance.continuous = true;
+        instance.interimResults = false;
+        instance.lang = getStorageItem("voiceLanguage") || "en-IN";
+        return instance;
+    }, []);
+
+    const toggleMicrophone = useCallback(() => {
+        if (micRestartTimerRef.current) {
+            clearTimeout(micRestartTimerRef.current);
+            micRestartTimerRef.current = null;
+        }
+
+        if (isListeningRef.current) {
+            isListeningRef.current = false;
+            setIsListening(false);
+            try { recognitionRef.current?.stop(); } catch {}
+            return;
+        }
+
+        if (!recognitionRef.current) {
+            recognitionRef.current = createSpeechRecognition();
+        }
+        if (!recognitionRef.current) {
+            setIssueNotice("Voice input is not supported in this browser. Please use Chrome or Edge, or type your answer.");
+            setTimeout(() => setIssueNotice(""), 6000);
+            return;
+        }
+
+        avatarSpeechRef.current?.stop();
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            try { window.speechSynthesis.cancel(); } catch {}
+        }
+        setIsSpeaking(false);
+        speechStartedAtRef.current = Date.now();
+        networkErrorCountRef.current = 0;
+
+        try {
+            recognitionRef.current.lang = getStorageItem("voiceLanguage") || "en-IN";
+        } catch {}
+
+        isListeningRef.current = true;
+        try {
+            recognitionRef.current.start();
+            setIsListening(true);
+        } catch (err) {
+            const name = err instanceof Error ? err.name : "";
+            if (name === "InvalidStateError") {
+                // Recognition is already active
+                setIsListening(true);
+            } else {
+                isListeningRef.current = false;
+                setIsListening(false);
+                setIssueNotice("Could not start microphone. Check browser mic permissions and try again.");
+                setTimeout(() => setIssueNotice(""), 6000);
+            }
+        }
+    }, [createSpeechRecognition]);
+
+    // Update recognition callbacks every render for fresh refs (single source of truth)
     useEffect(() => {
         if (recognitionRef.current) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             recognitionRef.current.onerror = (event: any) => {
                 const err = event?.error;
                 if (err === "no-speech" || err === "aborted") return;
-                if (err === "not-allowed" || err === "audio-capture") {
-                    setIsListening(false);
+                if (err === "not-allowed" || err === "service-not-allowed") {
                     isListeningRef.current = false;
+                    setIsListening(false);
+                    try { recognitionRef.current?.stop(); } catch {}
+                    setIssueNotice("Microphone access was blocked. Allow mic permission in your browser address bar and try again.");
+                    setTimeout(() => setIssueNotice(""), 6000);
+                    return;
+                }
+                if (err === "audio-capture") {
+                    isListeningRef.current = false;
+                    setIsListening(false);
+                    try { recognitionRef.current?.stop(); } catch {}
+                    setIssueNotice("No microphone detected. Check your mic connection or system audio settings.");
+                    setTimeout(() => setIssueNotice(""), 6000);
+                    return;
+                }
+                if (err === "network") {
+                    networkErrorCountRef.current += 1;
+                    if (networkErrorCountRef.current >= 2) {
+                        isListeningRef.current = false;
+                        setIsListening(false);
+                        try { recognitionRef.current?.stop(); } catch {}
+                        setIssueNotice("Voice recognition lost connection to the browser speech service. Please type your answer or retry the mic.");
+                        setTimeout(() => setIssueNotice(""), 6000);
+                    }
                     return;
                 }
                 console.warn("Speech recognition notice:", err);
             };
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             recognitionRef.current.onresult = (event: any) => {
+                networkErrorCountRef.current = 0;
                 let latestTranscript = "";
                 for (let i = event.resultIndex; i < event.results.length; ++i) {
-                   latestTranscript += event.results[i][0].transcript;
+                    if (event.results[i].isFinal !== false) {
+                        latestTranscript += event.results[i][0].transcript;
+                    }
                 }
                 if (latestTranscript.trim()) {
                     const now = Date.now();
@@ -858,12 +1004,32 @@ export default function InterviewRoom() {
                     });
                     lastSpeechAtRef.current = now;
                     speechStartedAtRef.current = now;
+                    setUserInput((prev) => (prev ? `${prev.trimEnd()} ${latestTranscript.trim()} ` : `${latestTranscript.trim()} `));
                 }
-                setUserInput(prev => prev + latestTranscript + " ");
             };
             recognitionRef.current.onend = () => {
+                if (micRestartTimerRef.current) {
+                    clearTimeout(micRestartTimerRef.current);
+                    micRestartTimerRef.current = null;
+                }
+                // Keep listening seamlessly across natural speech pauses unless user/call stopped it
+                if (!isCallEndedRef.current && isListeningRef.current) {
+                    micRestartTimerRef.current = setTimeout(() => {
+                        if (!isCallEndedRef.current && isListeningRef.current && recognitionRef.current) {
+                            try {
+                                recognitionRef.current.start();
+                            } catch (e) {
+                                const name = e instanceof Error ? e.name : "";
+                                if (name !== "InvalidStateError") {
+                                    isListeningRef.current = false;
+                                    setIsListening(false);
+                                }
+                            }
+                        }
+                    }, 180);
+                    return;
+                }
                 setIsListening(false);
-                // Automatic send is removed here so the user has to click "Send" manually
             };
         }
     });
@@ -1361,14 +1527,7 @@ export default function InterviewRoom() {
                                 <div 
                                     className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none transcript-display`}
                                     dangerouslySetInnerHTML={{ 
-                                        __html: DOMPurify.sanitize(String(marked.parse(
-                                            typeof finalScores.annotatedTranscript === 'string'
-                                                ? finalScores.annotatedTranscript
-                                                : Array.isArray(finalScores.annotatedTranscript)
-                                                ? (finalScores.annotatedTranscript as any[]).join('\n\n')
-                                                : String(finalScores.annotatedTranscript || ''),
-                                            { gfm: true, breaks: true }
-                                        )))
+                                        __html: annotatedTranscriptHtml
                                     }}
                                 />
                             ) : (
@@ -1611,17 +1770,19 @@ export default function InterviewRoom() {
                         <div className="flex-1 flex flex-col gap-4 lg:gap-6 min-h-0">
                             {/* Desktop Video Grid */}
                             <div className="hidden lg:grid grid-cols-1 md:grid-cols-2 gap-6 flex-1 min-h-0">
-                                {/* AI Video - 3D Realistic Neural Avatar */}
+                                {/* AI Video - 3D Realistic Neural Avatar (mount only one WebGL instance) */}
                                 <div className="relative bg-[#0a0a14] rounded-2xl overflow-hidden border border-white/10 shadow-[0_0_40px_rgba(79,70,229,0.1)] flex items-center justify-center min-h-[300px]">
-                                    <RealisticHumanRenderer
-                                        state={avatarSpeech.state}
-                                        currentViseme={avatarSpeech.currentViseme}
-                                        visemeIntensity={avatarSpeech.visemeIntensity}
-                                        audioEnergy={avatarSpeech.audioEnergy}
-                                        modelUrl="/models/facecap.glb"
-                                        transcoderPath="/libs/basis/"
-                                        className="w-full h-full"
-                                    />
+                                    {isDesktopViewport === true && (
+                                        <RealisticHumanRenderer
+                                            state={avatarSpeech.state}
+                                            currentViseme={avatarSpeech.currentViseme}
+                                            visemeIntensity={avatarSpeech.visemeIntensity}
+                                            audioEnergy={avatarSpeech.audioEnergy}
+                                            modelUrl="/models/facecap.glb"
+                                            transcoderPath="/libs/basis/"
+                                            className="w-full h-full"
+                                        />
+                                    )}
                                     <div className="absolute top-4 left-4 inline-flex items-center gap-2 bg-slate-900/80 backdrop-blur-md border border-indigo-500/30 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-200 z-10 shadow-lg">
                                         <span className={`w-2 h-2 rounded-full ${avatarSpeech.state === "speaking" ? "bg-emerald-400 animate-pulse" : avatarSpeech.state === "thinking" ? "bg-amber-400 animate-ping" : "bg-indigo-400"}`} />
                                         <span>ProInterview AI</span>
@@ -1648,17 +1809,19 @@ export default function InterviewRoom() {
 
                             {/* Mobile/Tablet Video Frame (Picture in Picture) */}
                             <div className="lg:hidden relative w-full h-[220px] sm:h-[280px] bg-[#0a0a14] rounded-2xl overflow-hidden border border-white/10 shadow-[0_0_40px_rgba(79,70,229,0.1)] flex items-center justify-center shrink-0">
-                                {/* AI Video - 3D Realistic Neural Avatar */}
+                                {/* AI Video - 3D Realistic Neural Avatar (mount only one WebGL instance) */}
                                 <div className="relative flex items-center justify-center z-0 w-full h-full">
-                                    <RealisticHumanRenderer
-                                        state={avatarSpeech.state}
-                                        currentViseme={avatarSpeech.currentViseme}
-                                        visemeIntensity={avatarSpeech.visemeIntensity}
-                                        audioEnergy={avatarSpeech.audioEnergy}
-                                        modelUrl="/models/facecap.glb"
-                                        transcoderPath="/libs/basis/"
-                                        className="w-full h-full"
-                                    />
+                                    {isDesktopViewport === false && (
+                                        <RealisticHumanRenderer
+                                            state={avatarSpeech.state}
+                                            currentViseme={avatarSpeech.currentViseme}
+                                            visemeIntensity={avatarSpeech.visemeIntensity}
+                                            audioEnergy={avatarSpeech.audioEnergy}
+                                            modelUrl="/models/facecap.glb"
+                                            transcoderPath="/libs/basis/"
+                                            className="w-full h-full"
+                                        />
+                                    )}
                                     <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 bg-black/70 backdrop-blur-md border border-indigo-500/30 px-2 py-1 rounded-lg text-[10px] font-semibold text-white z-10">
                                         <span className={`w-1.5 h-1.5 rounded-full ${avatarSpeech.state === "speaking" ? "bg-emerald-400 animate-pulse" : avatarSpeech.state === "thinking" ? "bg-amber-400 animate-ping" : "bg-indigo-400"}`} />
                                         <span>ProInterview AI</span>
@@ -1793,20 +1956,10 @@ export default function InterviewRoom() {
                                         className="flex-grow min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm focus:outline-none focus:border-indigo-500"
                                     />
                                     <button
-                                        onClick={() => {
-                                            if (isListening) {
-                                                recognitionRef.current?.stop();
-                                                setIsListening(false);
-                                            } else {
-                                                avatarSpeech.stop();
-                                                window.speechSynthesis.cancel();
-                                                setIsSpeaking(false);
-                                                speechStartedAtRef.current = Date.now();
-                                                recognitionRef.current?.start();
-                                                setIsListening(true);
-                                            }
-                                        }}
-                                        className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-colors ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
+                                        type="button"
+                                        onClick={toggleMicrophone}
+                                        title={isListening ? "Listening... click to stop" : "Speak your answer"}
+                                        className={`p-2 sm:p-2.5 rounded-xl shrink-0 transition-colors cursor-pointer ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
                                     >
                                         <Mic className={`w-4 h-4 sm:w-5 sm:h-5 ${isListening ? "text-black" : "text-white"}`} />
                                     </button>
@@ -1912,20 +2065,10 @@ export default function InterviewRoom() {
                                             className="flex-grow min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm focus:outline-none focus:border-indigo-500 text-white"
                                         />
                                         <button
-                                            onClick={() => {
-                                                if (isListening) {
-                                                    recognitionRef.current?.stop();
-                                                    setIsListening(false);
-                                                } else {
-                                                    avatarSpeech.stop();
-                                                    window.speechSynthesis.cancel();
-                                                    setIsSpeaking(false);
-                                                    speechStartedAtRef.current = Date.now();
-                                                    recognitionRef.current?.start();
-                                                    setIsListening(true);
-                                                }
-                                            }}
-                                            className={`p-2 rounded-xl shrink-0 transition-colors ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
+                                            type="button"
+                                            onClick={toggleMicrophone}
+                                            title={isListening ? "Listening... click to stop" : "Speak your answer"}
+                                            className={`p-2 rounded-xl shrink-0 transition-colors cursor-pointer ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
                                         >
                                             <Mic className={`w-3.5 h-3.5 ${isListening ? "text-black" : "text-white"}`} />
                                         </button>
@@ -2059,19 +2202,7 @@ export default function InterviewRoom() {
                                         />
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                if (isListening) {
-                                                    recognitionRef.current?.stop();
-                                                    setIsListening(false);
-                                                } else {
-                                                    avatarSpeech.stop();
-                                                    window.speechSynthesis?.cancel();
-                                                    setIsSpeaking(false);
-                                                    speechStartedAtRef.current = Date.now();
-                                                    recognitionRef.current?.start();
-                                                    setIsListening(true);
-                                                }
-                                            }}
+                                            onClick={toggleMicrophone}
                                             className={`p-1 rounded-md transition-all cursor-pointer ${
                                                 isListening ? "bg-green-500 text-black animate-pulse shadow-md shadow-green-500/40" : "text-white/60 hover:text-white hover:bg-white/10"
                                             }`}
@@ -2279,30 +2410,32 @@ export default function InterviewRoom() {
                     </div>
                 )}      </main>
 
-            {/* Manual Interface Issue & Screenshot Modal */}
-            <ReportIssueModal
-                isOpen={showReportModal}
-                onClose={() => setShowReportModal(false)}
-                theme={theme}
-                getScreenshot={() => {
-                    const vectorFallback = whiteboardRef.current?.getPngDataUrl() || null;
-                    return captureInterviewRoomScreenshot({
-                        containerId: "interview-room-container",
-                        whiteboardFallbackDataUrl: vectorFallback,
-                    });
-                }}
-                diagnostics={{
-                    interactionMode,
-                    activePracticalTask: activePracticalTask?.type || null,
-                    currentQuestion: activePracticalTask?.questionText || messages.slice(-1)[0]?.content || "N/A",
-                    screenResolution: typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}` : "unknown",
-                }}
-                onSuccess={(ticketId) => {
-                    setSessionIssues((prev) => [...prev, `Manual ticket #${ticketId.slice(-6)}`]);
-                    setIssueNotice(`Diagnostic ticket #${ticketId.slice(-6)} logged with screenshot for engineering.`);
-                    setTimeout(() => setIssueNotice(""), 8000);
-                }}
-            />
+            {/* Manual Interface Issue & Screenshot Modal (loaded only when opened) */}
+            {showReportModal && (
+                <ReportIssueModal
+                    isOpen={showReportModal}
+                    onClose={() => setShowReportModal(false)}
+                    theme={theme}
+                    getScreenshot={() => {
+                        const vectorFallback = whiteboardRef.current?.getPngDataUrl() || null;
+                        return captureInterviewRoomScreenshot({
+                            containerId: "interview-room-container",
+                            whiteboardFallbackDataUrl: vectorFallback,
+                        });
+                    }}
+                    diagnostics={{
+                        interactionMode,
+                        activePracticalTask: activePracticalTask?.type || null,
+                        currentQuestion: activePracticalTask?.questionText || messages.slice(-1)[0]?.content || "N/A",
+                        screenResolution: typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}` : "unknown",
+                    }}
+                    onSuccess={(ticketId) => {
+                        setSessionIssues((prev) => [...prev, `Manual ticket #${ticketId.slice(-6)}`]);
+                        setIssueNotice(`Diagnostic ticket #${ticketId.slice(-6)} logged with screenshot for engineering.`);
+                        setTimeout(() => setIssueNotice(""), 8000);
+                    }}
+                />
+            )}
         </div>
     );
 }

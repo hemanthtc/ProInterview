@@ -89,6 +89,8 @@ export default function SetupPage() {
         }
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setIsAuthChecked(true);
+        // Prefetch /interview while the candidate configures setup options for faster room entry
+        router.prefetch("/interview");
 
         setIsRealisticMode(getStorageItem("globalInterviewMode") === "realistic");
         

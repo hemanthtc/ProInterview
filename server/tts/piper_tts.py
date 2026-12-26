@@ -4,6 +4,7 @@ Provides local speech synthesis and synchronized visemes for 3D digital human av
 """
 
 import base64
+import importlib.util
 import io
 from pathlib import Path
 import time
@@ -57,8 +58,8 @@ class PiperTTS:
         return self._voice
 
     def is_available(self) -> bool:
-        """Check if model files exist."""
-        return self.model_path.exists()
+        """Check if model files exist and the piper package is importable."""
+        return self.model_path.exists() and importlib.util.find_spec("piper") is not None
 
     def synthesize(self, text: str, speed: float = 1.0) -> Dict[str, Any]:
         """
@@ -84,9 +85,26 @@ class PiperTTS:
         start_time = time.time()
         voice = self._load_voice()
 
-        # Generate audio chunks
-        chunks = list(voice.synthesize(text, include_alignments=True))
-        all_pcm = b"".join(c.audio_int16_bytes for c in chunks)
+        # Apply speech speed via Piper length_scale (smaller = faster, larger = slower)
+        clamped_speed = max(0.5, min(2.0, float(speed)))
+        length_scale = 1.0 / clamped_speed
+
+        # Generate audio chunks across piper-tts 1.2.x and 1.3+ without unused include_alignments
+        try:
+            from piper.config import SynthesisConfig
+
+            syn_config = SynthesisConfig(length_scale=length_scale)
+            chunks = list(voice.synthesize(text, syn_config=syn_config))
+        except (ImportError, TypeError):
+            try:
+                chunks = list(voice.synthesize(text, length_scale=length_scale))
+            except TypeError:
+                chunks = list(voice.synthesize(text))
+
+        all_pcm = b"".join(
+            c.audio_int16_bytes if hasattr(c, "audio_int16_bytes") else bytes(c)
+            for c in chunks
+        )
         sample_rate = voice.config.sample_rate
 
         # Pack into standard WAV container

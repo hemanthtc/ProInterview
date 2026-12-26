@@ -3,6 +3,23 @@ import nodemailer from "nodemailer";
 const EMAIL_USER = (process.env.GMAIL_USER || process.env.EMAIL_USER)?.replace(/^["']|["']$/g, "");
 const EMAIL_PASS = (process.env.GMAIL_APP_PASSWORD || process.env.EMAIL_PASS)?.replace(/^["']|["']$/g, "");
 
+let cachedTransporter: nodemailer.Transporter | null = null;
+
+function getTransporter(): nodemailer.Transporter {
+    if (!cachedTransporter) {
+        cachedTransporter = nodemailer.createTransport({
+            service: "gmail",
+            pool: true,
+            maxConnections: 3,
+            auth: {
+                user: EMAIL_USER,
+                pass: EMAIL_PASS,
+            },
+        });
+    }
+    return cachedTransporter;
+}
+
 export async function sendVerificationEmail(toEmail: string, otpCode: string, name: string = "User") {
     // Fallback if credentials are not configured
     if (!EMAIL_USER || !EMAIL_PASS) {
@@ -11,13 +28,7 @@ export async function sendVerificationEmail(toEmail: string, otpCode: string, na
     }
 
     try {
-        const transporter = nodemailer.createTransport({
-            service: "gmail",
-            auth: {
-                user: EMAIL_USER,
-                pass: EMAIL_PASS,
-            },
-        });
+        const transporter = getTransporter();
 
         const mailOptions = {
             from: `"ProInterview Support" <${EMAIL_USER}>`,
@@ -79,13 +90,7 @@ export async function sendCoachEmail(toEmail: string, subject: string, html: str
     }
 
     try {
-        const transporter = nodemailer.createTransport({
-            service: "gmail",
-            auth: {
-                user: EMAIL_USER,
-                pass: EMAIL_PASS,
-            },
-        });
+        const transporter = getTransporter();
 
         const info = await transporter.sendMail({
             from: `"ProInterview Coaches" <${EMAIL_USER}>`,

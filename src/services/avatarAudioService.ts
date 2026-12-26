@@ -4,6 +4,8 @@
  * and synchronizes viseme cues precisely with audio playback for 3D digital human lip sync.
  */
 
+import { buildAudioSyncedVisemes, type LiveLipSyncState } from "@/utils/lipSync";
+
 export interface VisemeCue {
     viseme: string;
     time: number;
@@ -16,6 +18,17 @@ export class AvatarAudioService {
     private analyser: AnalyserNode | null = null;
     private animFrameId: number | null = null;
     private isPlaying = false;
+
+    /**
+     * Zero-re-render mutable lip-sync state read directly by RealisticHumanRenderer's
+     * 60 FPS WebGL loop so mouth movement has zero React-render lag.
+     */
+    public readonly liveLipSync: LiveLipSyncState = {
+        active: false,
+        viseme: "sil",
+        intensity: 0,
+        energy: 0,
+    };
 
     private getAudioContext(): AudioContext | null {
         if (typeof window === "undefined") return null;
@@ -55,7 +68,8 @@ export class AvatarAudioService {
         visemes: VisemeCue[],
         onVisemeChange: (viseme: string, intensity: number) => void,
         onPlaybackEnded: () => void,
-        onEnergyChange?: (energy: number) => void
+        onEnergyChange?: (energy: number) => void,
+        spokenText?: string
     ): Promise<void> {
         this.stopPlayback();
 
@@ -87,12 +101,18 @@ export class AvatarAudioService {
         try {
             const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
 
+            // Align visemes directly to the real decoded audio envelope (trims silence, gates pauses)
+            const syncedVisemes =
+                spokenText && audioBuffer.numberOfChannels > 0
+                    ? buildAudioSyncedVisemes(spokenText, audioBuffer.getChannelData(0), audioBuffer.sampleRate, visemes)
+                    : visemes;
+
             const source = ctx.createBufferSource();
             source.buffer = audioBuffer;
 
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 512;
-            analyser.smoothingTimeConstant = 0.3;
+            analyser.smoothingTimeConstant = 0.2;
 
             source.connect(analyser);
             analyser.connect(ctx.destination);
@@ -100,12 +120,30 @@ export class AvatarAudioService {
             this.currentSource = source;
             this.analyser = analyser;
             this.isPlaying = true;
+            this.liveLipSync.active = true;
 
-            const startTime = ctx.currentTime;
             const energyData = new Float32Array(analyser.fftSize);
 
             let lastViseme = "sil";
             let lastIntensity = 0;
+
+            // Trim excessive dead silence at the end of a chunk so multi-chunk speech stays tight
+            let effectiveDuration = audioBuffer.duration;
+            if (audioBuffer.numberOfChannels > 0) {
+                const samples = audioBuffer.getChannelData(0);
+                const tailThreshold = 0.01;
+                let lastLoud = samples.length - 1;
+                while (lastLoud > 0 && Math.abs(samples[lastLoud]) < tailThreshold) {
+                    lastLoud--;
+                }
+                const naturalEnd = lastLoud / audioBuffer.sampleRate + 0.08;
+                if (naturalEnd > 0.15 && naturalEnd < effectiveDuration) {
+                    effectiveDuration = naturalEnd;
+                }
+            }
+
+            source.start(0);
+            const startTime = ctx.currentTime;
 
             // High-frequency synchronization loop
             const checkVisemes = () => {
@@ -113,37 +151,55 @@ export class AvatarAudioService {
 
                 const elapsed = ctx.currentTime - startTime;
 
-                if (elapsed >= audioBuffer.duration) {
+                if (elapsed >= effectiveDuration) {
                     this.stopPlayback();
                     onPlaybackEnded();
                     return;
                 }
 
-                // Live RMS audio energy calculation
-                if (analyser && onEnergyChange) {
+                // Live RMS audio energy calculation (drives jaw closure on real silences)
+                let normalizedEnergy = 0;
+                if (analyser) {
                     analyser.getFloatTimeDomainData(energyData);
                     let sumSquares = 0.0;
                     for (let i = 0; i < energyData.length; i++) {
                         sumSquares += energyData[i] * energyData[i];
                     }
                     const rms = Math.sqrt(sumSquares / energyData.length);
-                    const normalizedEnergy = Math.min(1.0, rms * 5.0);
-                    onEnergyChange(normalizedEnergy);
-                }
-
-                // Binary search / find current active viseme cue
-                let activeCue: VisemeCue = { viseme: "sil", time: 0, intensity: 0 };
-                for (let i = visemes.length - 1; i >= 0; i--) {
-                    if (elapsed >= visemes[i].time) {
-                        activeCue = visemes[i];
-                        break;
+                    normalizedEnergy = Math.min(1.0, rms * 6.0);
+                    this.liveLipSync.energy = normalizedEnergy;
+                    if (onEnergyChange) {
+                        onEnergyChange(normalizedEnergy);
                     }
                 }
 
-                if (activeCue.viseme !== lastViseme || Math.abs(activeCue.intensity - lastIntensity) > 0.05) {
-                    lastViseme = activeCue.viseme;
-                    lastIntensity = activeCue.intensity;
-                    onVisemeChange(activeCue.viseme, activeCue.intensity);
+                // Find current active viseme cue using binary search
+                let activeCue: VisemeCue = { viseme: "sil", time: 0, intensity: 0 };
+                let lo = 0;
+                let hi = syncedVisemes.length - 1;
+                while (lo <= hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (syncedVisemes[mid].time <= elapsed) {
+                        activeCue = syncedVisemes[mid];
+                        lo = mid + 1;
+                    } else {
+                        hi = mid - 1;
+                    }
+                }
+
+                // Gate open-mouth visemes closed during real silence gaps in the audio
+                const isSilentFrame = normalizedEnergy < 0.06 && activeCue.viseme !== "mbp";
+                const resolvedViseme = isSilentFrame ? "sil" : activeCue.viseme;
+                const resolvedIntensity = isSilentFrame ? 0 : activeCue.intensity;
+
+                // Update zero-lag 60 FPS ref consumed directly by RealisticHumanRenderer
+                this.liveLipSync.viseme = resolvedViseme;
+                this.liveLipSync.intensity = resolvedIntensity;
+
+                if (resolvedViseme !== lastViseme || Math.abs(resolvedIntensity - lastIntensity) > 0.05) {
+                    lastViseme = resolvedViseme;
+                    lastIntensity = resolvedIntensity;
+                    onVisemeChange(resolvedViseme, resolvedIntensity);
                 }
 
                 this.animFrameId = requestAnimationFrame(checkVisemes);
@@ -156,7 +212,6 @@ export class AvatarAudioService {
                 }
             };
 
-            source.start(0);
             this.animFrameId = requestAnimationFrame(checkVisemes);
         } catch (err) {
             console.error("Audio decode or playback error:", err);
@@ -170,6 +225,10 @@ export class AvatarAudioService {
      */
     stopPlayback(): void {
         this.isPlaying = false;
+        this.liveLipSync.active = false;
+        this.liveLipSync.viseme = "sil";
+        this.liveLipSync.intensity = 0;
+        this.liveLipSync.energy = 0;
         if (this.animFrameId !== null) {
             cancelAnimationFrame(this.animFrameId);
             this.animFrameId = null;

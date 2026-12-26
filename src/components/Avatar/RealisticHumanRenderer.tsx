@@ -7,6 +7,7 @@ import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { avatarAudioService } from "@/services/avatarAudioService";
 
 export type AvatarState = "idle" | "listening" | "thinking" | "speaking" | "interrupted" | "error";
 
@@ -112,7 +113,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             powerPreference: "high-performance",
         });
         renderer.setSize(width, height);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.05;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -459,7 +460,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             setMorph("browDown_L", r.weights.browDown_L);
             setMorph("browDown_R", r.weights.browDown_R);
 
-            // 7.6 Calibrated ARKit Lip-Sync (With Lower-Lip Overlap Protection Clamp)
+            // 7.6 Word-Synced ARKit Lip-Sync (reads zero-lag liveLipSync directly at 60 FPS)
             let targetJawOpen = 0;
             let targetPucker = 0;
             let targetSmile = 0;
@@ -468,55 +469,64 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             let targetUpperUp = 0;
             let targetLowerDown = 0;
 
-            const isSpeakingState = r.state === "speaking";
-            const intensity = isSpeakingState ? Math.max(0.35, r.visemeIntensity) : 0;
-            const energyMod = isSpeakingState && r.audioEnergy > 0 ? 0.7 + r.audioEnergy * 0.6 : 1.0;
+            const live = avatarAudioService.liveLipSync;
+            const isSpeakingState = r.state === "speaking" || live.active;
+            const activeViseme = live.active ? live.viseme : r.currentViseme;
+            const rawIntensity = live.active ? live.intensity : r.visemeIntensity;
+            const rawEnergy = live.active ? live.energy : r.audioEnergy;
 
-            if (isSpeakingState && r.currentViseme !== "sil") {
-                switch (r.currentViseme) {
+            // Scale cleanly down to 0 on silences (no artificial 0.35 open-mouth floor)
+            const intensity = isSpeakingState && activeViseme !== "sil" ? Math.max(0, Math.min(1.0, rawIntensity)) : 0;
+            const energyMod = isSpeakingState ? 0.35 + Math.max(0, Math.min(1.0, rawEnergy)) * 0.85 : 0;
+
+            if (isSpeakingState && activeViseme !== "sil" && intensity > 0.02) {
+                switch (activeViseme) {
                     case "aa":
-                        targetJawOpen = 0.52 * intensity * energyMod;
-                        targetLowerDown = 0.18 * intensity;
-                        targetUpperUp = 0.08 * intensity;
-                        targetFunnel = 0.15 * intensity;
+                        targetJawOpen = Math.min(0.62, 0.56 * intensity * energyMod);
+                        targetLowerDown = 0.22 * intensity;
+                        targetUpperUp = 0.1 * intensity;
+                        targetFunnel = 0.14 * intensity;
                         break;
                     case "ee":
-                        targetJawOpen = 0.18 * intensity * energyMod;
-                        targetSmile = 0.35 * intensity;
-                        targetUpperUp = 0.12 * intensity;
+                        targetJawOpen = Math.min(0.32, 0.2 * intensity * energyMod);
+                        targetSmile = 0.42 * intensity;
+                        targetUpperUp = 0.16 * intensity;
+                        targetLowerDown = 0.08 * intensity;
                         break;
                     case "oo":
-                        targetJawOpen = 0.22 * intensity * energyMod;
-                        targetPucker = 0.52 * intensity;
-                        targetFunnel = 0.28 * intensity;
+                        targetJawOpen = Math.min(0.34, 0.24 * intensity * energyMod);
+                        targetPucker = 0.62 * intensity;
+                        targetFunnel = 0.34 * intensity;
                         break;
                     case "oh":
-                        targetJawOpen = 0.44 * intensity * energyMod;
-                        targetFunnel = 0.45 * intensity;
-                        targetPucker = 0.18 * intensity;
+                        targetJawOpen = Math.min(0.54, 0.48 * intensity * energyMod);
+                        targetFunnel = 0.52 * intensity;
+                        targetPucker = 0.24 * intensity;
                         break;
                     case "ch":
-                        targetJawOpen = 0.16 * intensity * energyMod;
-                        targetUpperUp = 0.15 * intensity;
-                        targetSmile = 0.15 * intensity;
+                        targetJawOpen = Math.min(0.28, 0.18 * intensity * energyMod);
+                        targetUpperUp = 0.18 * intensity;
+                        targetSmile = 0.18 * intensity;
                         break;
                     case "fv":
-                        targetJawOpen = 0.12 * intensity;
-                        targetLowerDown = 0.12 * intensity;
+                        targetJawOpen = 0.11 * intensity;
+                        targetLowerDown = 0.16 * intensity;
+                        targetUpperUp = 0.06 * intensity;
                         break;
                     case "mbp":
                         targetJawOpen = 0.0;
-                        targetClose = 0.0; // Resting mouth is already closed naturally; prevents lip overlap
-                        targetPucker = 0.08 * intensity;
+                        targetClose = 0.0; // Natural resting seal; prevents lower-lip overlap
+                        targetPucker = 0.14 * intensity;
                         break;
                     default:
-                        targetJawOpen = 0.28 * intensity * energyMod;
+                        targetJawOpen = Math.min(0.38, 0.28 * intensity * energyMod);
                         break;
                 }
             }
 
-            // Spring-damper interpolation
-            const mouthDamp = 0.32;
+            // Frame-rate-independent snappy exponential damping (closes briskly on sil/mbp)
+            const dampRate = !isSpeakingState || activeViseme === "sil" || activeViseme === "mbp" ? 32 : 24;
+            const mouthDamp = 1 - Math.exp(-dampRate * delta);
             r.weights.jawOpen = THREE.MathUtils.lerp(r.weights.jawOpen, targetJawOpen, mouthDamp);
             r.weights.mouthPucker = THREE.MathUtils.lerp(r.weights.mouthPucker, targetPucker, mouthDamp);
             r.weights.mouthSmile_L = THREE.MathUtils.lerp(r.weights.mouthSmile_L, targetSmile, mouthDamp);

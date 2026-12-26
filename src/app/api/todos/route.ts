@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import mongoose from "mongoose";
 import { getVerifiedSession } from "@/utils/auth";
 import { rateLimit } from "@/utils/rateLimit";
-import connectDB from "@/utils/db";
-import Todo, { type TodoPriority } from "@/models/Todo";
+import type { TodoPriority } from "@/models/Todo";
 
 export const dynamic = "force-dynamic";
 
@@ -42,25 +40,37 @@ export async function GET(req: NextRequest) {
         const rawId = session.identifier.trim();
         const userFilter = { $or: [{ userIdentifier: rawId }, { userIdentifier: rawId.toLowerCase() }] };
 
+        const [{ default: connectDB }, { default: Todo }] = await Promise.all([
+            import("@/utils/db"),
+            import("@/models/Todo"),
+        ]);
         await connectDB();
         const today = getTodayString();
 
-        // Rollover: update any past uncompleted tasks to today and mark rolledOver = true
-        await Todo.updateMany(
-            {
-                ...userFilter,
-                targetDate: { $lt: today },
-            },
-            {
-                $set: {
-                    targetDate: today,
-                    rolledOver: true,
-                },
-            }
-        );
-
-        // Fetch all active tasks for user
+        // Fetch all active tasks in a single round-trip; only write rollover updates if stale tasks exist
         const rawTodos = await Todo.find(userFilter).lean();
+
+        const staleIds = rawTodos
+            .filter((t) => t.targetDate && t.targetDate < today)
+            .map((t) => t._id);
+
+        if (staleIds.length > 0) {
+            for (const t of rawTodos) {
+                if (t.targetDate && t.targetDate < today) {
+                    t.targetDate = today;
+                    t.rolledOver = true;
+                }
+            }
+            void Todo.updateMany(
+                { _id: { $in: staleIds } },
+                {
+                    $set: {
+                        targetDate: today,
+                        rolledOver: true,
+                    },
+                }
+            ).catch((err) => console.error("Todo rollover update failed:", err));
+        }
 
         // Sort: High -> Medium -> Low, then by createdAt descending
         const todos = rawTodos.sort((a, b) => {
@@ -111,6 +121,10 @@ export async function POST(req: NextRequest) {
 
         const today = getTodayString();
 
+        const [{ default: connectDB }, { default: Todo }] = await Promise.all([
+            import("@/utils/db"),
+            import("@/models/Todo"),
+        ]);
         await connectDB();
 
         const rawId = session.identifier.trim();
@@ -159,7 +173,7 @@ export async function PATCH(req: NextRequest) {
 
         const body = await req.json();
         const id = typeof body?.id === "string" ? body.id.trim() : "";
-        if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !/^[a-fA-F0-9]{24}$/.test(id)) {
             return NextResponse.json({ error: "Valid task ID is required." }, { status: 400 });
         }
 
@@ -186,6 +200,10 @@ export async function PATCH(req: NextRequest) {
         const rawId = session.identifier.trim();
         const userFilter = { $or: [{ userIdentifier: rawId }, { userIdentifier: rawId.toLowerCase() }] };
 
+        const [{ default: connectDB }, { default: Todo }] = await Promise.all([
+            import("@/utils/db"),
+            import("@/models/Todo"),
+        ]);
         await connectDB();
         const updated = await Todo.findOneAndUpdate(
             { _id: id, ...userFilter },
@@ -222,26 +240,31 @@ export async function DELETE(req: NextRequest) {
         }
 
         const id = req.nextUrl.searchParams.get("id");
+        const deleteAll = req.nextUrl.searchParams.get("all") === "1";
+
+        if (id && !/^[a-fA-F0-9]{24}$/.test(id)) {
+            return NextResponse.json({ error: "Invalid task ID format." }, { status: 400 });
+        }
+        if (!id && !deleteAll) {
+            return NextResponse.json({ error: "Task ID or all=1 required." }, { status: 400 });
+        }
+
         const rawId = session.identifier.trim();
         const userFilter = { $or: [{ userIdentifier: rawId }, { userIdentifier: rawId.toLowerCase() }] };
 
+        const [{ default: connectDB }, { default: Todo }] = await Promise.all([
+            import("@/utils/db"),
+            import("@/models/Todo"),
+        ]);
         await connectDB();
 
         if (id) {
-            if (!mongoose.Types.ObjectId.isValid(id)) {
-                return NextResponse.json({ error: "Invalid task ID format." }, { status: 400 });
-            }
             await Todo.deleteOne({ _id: id, ...userFilter });
             return NextResponse.json({ success: true });
         }
 
-        const deleteAll = req.nextUrl.searchParams.get("all") === "1";
-        if (deleteAll) {
-            await Todo.deleteMany(userFilter);
-            return NextResponse.json({ success: true });
-        }
-
-        return NextResponse.json({ error: "Task ID or all=1 required." }, { status: 400 });
+        await Todo.deleteMany(userFilter);
+        return NextResponse.json({ success: true });
     } catch (error: unknown) {
         console.error("DELETE /api/todos error:", error);
         const message = error instanceof Error ? error.message : "Failed to delete todo";

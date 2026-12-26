@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { avatarAudioService } from "@/services/avatarAudioService";
 import { piperWasmService } from "@/services/piperWasmService";
+import { wordToVisemes } from "@/utils/lipSync";
 import { type AvatarState } from "@/components/Avatar/RealisticHumanRenderer";
 
 export interface UseAvatarSpeechOptions {
@@ -24,18 +25,27 @@ export interface UseAvatarSpeechReturn {
 }
 
 function splitIntoSentences(text: string): string[] {
-    const rawChunks = text.match(/[^.!?\n]+(?:[.!?\n]+|$)/g) || [text];
-    const sentences: string[] = [];
-    for (const chunk of rawChunks) {
-        const trimmed = chunk.trim();
-        if (!trimmed) continue;
-        if (sentences.length > 0 && trimmed.length < 18 && sentences[sentences.length - 1].length < 120) {
-            sentences[sentences.length - 1] += " " + trimmed;
+    // Only split at real sentence boundaries (punctuation followed by whitespace or newline),
+    // not inside tokens like "Node.js", "3.5", or "e.g."
+    const rawChunks = text
+        .split(/(?<=[.!?])\s+|\n+/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+
+    if (rawChunks.length === 0) return [text];
+
+    // Group adjacent short/medium sentences into natural ~240-char chunks so the TTS engine
+    // uses a brief natural pause at "." instead of a 1s+ stop-start round-trip per sentence.
+    const MAX_CHUNK_CHARS = 240;
+    const chunks: string[] = [];
+    for (const part of rawChunks) {
+        if (chunks.length > 0 && chunks[chunks.length - 1].length + part.length + 1 <= MAX_CHUNK_CHARS) {
+            chunks[chunks.length - 1] += " " + part;
         } else {
-            sentences.push(trimmed);
+            chunks.push(part);
         }
     }
-    return sentences.length > 0 ? sentences : [text];
+    return chunks;
 }
 
 export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatarSpeechReturn {
@@ -53,6 +63,29 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
 
     const isSpeaking = state === "speaking";
     const abortControllerRef = useRef<AbortController | null>(null);
+    const lastVisemeUpdateRef = useRef(0);
+    const lastVisemeValueRef = useRef("sil");
+    const lastEnergyUpdateRef = useRef(0);
+    const lastEnergyValueRef = useRef(0);
+
+    const handleVisemeUpdate = useCallback((v: string, intensity: number) => {
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (v !== lastVisemeValueRef.current || now - lastVisemeUpdateRef.current >= 75) {
+            lastVisemeValueRef.current = v;
+            lastVisemeUpdateRef.current = now;
+            setCurrentViseme(v);
+            setVisemeIntensity(intensity);
+        }
+    }, []);
+
+    const handleEnergyUpdate = useCallback((energy: number) => {
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - lastEnergyUpdateRef.current >= 90 && Math.abs(energy - lastEnergyValueRef.current) > 0.06) {
+            lastEnergyUpdateRef.current = now;
+            lastEnergyValueRef.current = energy;
+            setAudioEnergy(energy);
+        }
+    }, []);
 
     // Background pre-warm probe on mount so client neural model is loaded and ready
     useEffect(() => {
@@ -74,6 +107,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                 window.speechSynthesis.cancel();
             } catch {}
         }
+        avatarAudioService.liveLipSync.active = false;
+        avatarAudioService.liveLipSync.viseme = "sil";
+        avatarAudioService.liveLipSync.intensity = 0;
+        avatarAudioService.liveLipSync.energy = 0;
     }, []);
 
     const speakBrowserFallback = useCallback(
@@ -130,60 +167,87 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             utterance.rate = Math.max(0.75, Math.min(1.35, speed * 0.90));
             utterance.volume = 1.0;
 
-            // Generate synthetic viseme cadence matched to words
-            const words = cleanText.toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-            let wordIndex = 0;
-            let subWordStep = 0;
-            const visemeCycle = ["aa", "ee", "oo", "oh", "fv", "mbp", "ch"];
+            // Sync per-word lip shapes directly to speechSynthesis word boundaries (zero React lag via liveLipSync)
+            const live = avatarAudioService.liveLipSync;
+            live.active = true;
+            live.viseme = "sil";
+            live.intensity = 0;
+            live.energy = 0;
 
-            fallbackTimerRef.current = setInterval(() => {
-                if (wordIndex >= words.length) {
-                    wordIndex = 0;
+            let wordVisemes: string[] = [];
+            let wordVisemeIdx = 0;
+            let gotBoundaryEvent = false;
+            const fallbackWords = cleanText.split(/\s+/).filter(Boolean);
+            let fallbackWordIdx = 0;
+
+            const scheduleWordStep = (visemesForWord: string[], stepMs: number) => {
+                if (fallbackTimerRef.current) {
+                    clearInterval(fallbackTimerRef.current);
+                    fallbackTimerRef.current = null;
                 }
-                const currentWord = words[wordIndex] || "sil";
-                const char = currentWord[subWordStep] || "";
-                subWordStep++;
-                if (subWordStep >= currentWord.length) {
-                    subWordStep = 0;
-                    wordIndex++;
+                wordVisemes = visemesForWord;
+                wordVisemeIdx = 0;
+
+                const applyNext = () => {
+                    if (wordVisemeIdx >= wordVisemes.length) {
+                        live.viseme = "sil";
+                        live.intensity = 0;
+                        live.energy = 0;
+                        if (fallbackTimerRef.current) {
+                            clearInterval(fallbackTimerRef.current);
+                            fallbackTimerRef.current = null;
+                        }
+                        return;
+                    }
+                    const v = wordVisemes[wordVisemeIdx++];
+                    live.viseme = v;
+                    live.intensity = v === "aa" ? 0.85 : v === "oh" ? 0.78 : v === "oo" ? 0.74 : v === "mbp" ? 0.8 : 0.65;
+                    live.energy = v === "mbp" ? 0.25 : 0.75;
+                };
+
+                applyNext();
+                if (wordVisemes.length > 1) {
+                    fallbackTimerRef.current = setInterval(applyNext, Math.max(45, stepMs));
                 }
-
-                let targetViseme = "aa";
-                let intensity = 0.6;
-                let energy = 0.55;
-
-                if ("aeiou".includes(char)) {
-                    targetViseme = char === "a" ? "aa" : (char === "e" || char === "i" ? "ee" : "oo");
-                    intensity = 0.72;
-                    energy = 0.68;
-                } else if ("fv".includes(char)) {
-                    targetViseme = "fv";
-                    intensity = 0.55;
-                    energy = 0.45;
-                } else if ("mbp".includes(char)) {
-                    targetViseme = "mbp";
-                    intensity = 0.58;
-                    energy = 0.50;
-                } else if ("sztcdj".includes(char)) {
-                    targetViseme = "ch";
-                    intensity = 0.50;
-                    energy = 0.42;
-                } else {
-                    targetViseme = visemeCycle[(wordIndex + subWordStep) % visemeCycle.length];
-                    intensity = 0.48;
-                    energy = 0.40;
-                }
-
-                setCurrentViseme(targetViseme);
-                setVisemeIntensity(intensity);
-                setAudioEnergy(energy);
-            }, 75);
-
-            utterance.onboundary = () => {
-                setAudioEnergy(0.65);
             };
 
+            utterance.onboundary = (event: SpeechSynthesisEvent) => {
+                if (event.name && event.name !== "word") return;
+                gotBoundaryEvent = true;
+                const charIdx = event.charIndex ?? 0;
+                const rest = cleanText.slice(charIdx);
+                const match = rest.match(/^([A-Za-z0-9']+)/);
+                const spokenWord = match ? match[1] : "";
+                if (!spokenWord) return;
+                const visemesForWord = wordToVisemes(spokenWord);
+                const estimatedWordMs = Math.max(120, (spokenWord.length * 62) / Math.max(0.75, utterance.rate));
+                scheduleWordStep(visemesForWord, estimatedWordMs / Math.max(1, visemesForWord.length));
+            };
+
+            // Gentle fallback only for browsers/voices that do not emit onboundary events
+            const boundaryCheckTimeout = setTimeout(() => {
+                if (gotBoundaryEvent) return;
+                fallbackTimerRef.current = setInterval(() => {
+                    if (gotBoundaryEvent || fallbackWordIdx >= fallbackWords.length) {
+                        live.viseme = "sil";
+                        live.intensity = 0;
+                        live.energy = 0;
+                        if (fallbackTimerRef.current) {
+                            clearInterval(fallbackTimerRef.current);
+                            fallbackTimerRef.current = null;
+                        }
+                        return;
+                    }
+                    const w = fallbackWords[fallbackWordIdx++];
+                    const vs = wordToVisemes(w);
+                    live.viseme = vs[0] || "aa";
+                    live.intensity = 0.7;
+                    live.energy = 0.65;
+                }, Math.max(120, 260 / Math.max(0.75, utterance.rate)));
+            }, 220);
+
             const finishPlayback = () => {
+                clearTimeout(boundaryCheckTimeout);
                 cleanupFallback();
                 setState("idle");
                 setCurrentViseme("sil");
@@ -286,9 +350,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         avatarAudioService.playSpeechWithVisemes(
                             data.audio_base64,
                             data.visemes || [],
-                            (v, i) => { setCurrentViseme(v); setVisemeIntensity(i); },
+                            handleVisemeUpdate,
                             () => { resolve(); },
-                            (e) => { setAudioEnergy(e); }
+                            handleEnergyUpdate,
+                            sentences[0]
                         );
                     });
                     setState("idle");
@@ -309,11 +374,6 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                     const currentData = await nextPromise;
                     if (abortController.signal.aborted) return;
 
-                    // Prefetch next sentence while current sentence is playing
-                    if (i + 1 < sentences.length) {
-                        nextPromise = fetchSentenceAudio(sentences[i + 1]);
-                    }
-
                     if (!currentData || !currentData.audio_base64) {
                         if (isFirst) {
                             // If primary sentence has no neural audio, fallback for entire utterance
@@ -322,6 +382,11 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                             return;
                         }
                         continue;
+                    }
+
+                    // Prefetch next sentence only after confirming current TTS synthesis returned audio
+                    if (i + 1 < sentences.length) {
+                        nextPromise = fetchSentenceAudio(sentences[i + 1]);
                     }
 
                     if (isFirst) {
@@ -334,9 +399,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         avatarAudioService.playSpeechWithVisemes(
                             currentData.audio_base64,
                             currentData.visemes || [],
-                            (v, intens) => { setCurrentViseme(v); setVisemeIntensity(intens); },
+                            handleVisemeUpdate,
                             () => { resolve(); },
-                            (energy) => { setAudioEnergy(energy); }
+                            handleEnergyUpdate,
+                            sentences[i]
                         );
                     });
                 }
@@ -354,7 +420,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                 await speakBrowserFallback(cleanText, actualSpeed);
             }
         },
-        [ttsEndpoint, defaultSpeed, stop, onStart, onEnd, speakBrowserFallback]
+        [ttsEndpoint, defaultSpeed, stop, onStart, onEnd, speakBrowserFallback, handleVisemeUpdate, handleEnergyUpdate]
     );
 
     return {

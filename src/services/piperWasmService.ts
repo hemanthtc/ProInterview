@@ -1,7 +1,8 @@
 /**
  * Client-Side WebAssembly Piper Neural Text-to-Speech Service.
- * Runs Piper ONNX inference directly inside the user's browser via WebAssembly (WASM).
- * 
+ * Runs Piper ONNX inference inside a dedicated Web Worker so heavy single-threaded
+ * WASM synthesis never blocks the browser's main UI thread (clicks, typing, 3D avatar).
+ *
  * Benefits for AWS Amplify:
  * - 0 Backend Python daemons or extra ports (no 8001 / 8000)
  * - 0 Extra terminals opened locally
@@ -11,6 +12,7 @@
  */
 
 import { VisemeCue } from "./avatarAudioService";
+import { buildWeightedVisemes } from "@/utils/lipSync";
 
 export interface PiperWasmSynthesisResult {
     audio_base64: string;
@@ -20,54 +22,133 @@ export interface PiperWasmSynthesisResult {
     engine: string;
 }
 
+type PendingRequest = {
+    resolve: (value: unknown) => void;
+    reject: (reason?: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+};
+
 class PiperWasmService {
-    private session: unknown = null;
-    private isInitializing = false;
+    private worker: Worker | null = null;
+    private ready = false;
     private initPromise: Promise<boolean> | null = null;
     private downloadProgress = 0;
     private voiceId = "en_US-lessac-medium" as const;
     private isUnavailable = false;
+    private nextRequestId = 1;
+    private pending = new Map<number, PendingRequest>();
+
+    private getWorker(): Worker | null {
+        if (typeof window === "undefined" || typeof Worker === "undefined") {
+            return null;
+        }
+        if (this.worker) return this.worker;
+
+        try {
+            const worker = new Worker(
+                new URL("../workers/piperWasmWorker.ts", import.meta.url),
+                { type: "module" }
+            );
+
+            worker.onmessage = (event: MessageEvent) => {
+                const msg = event.data;
+                if (!msg || typeof msg !== "object") return;
+
+                if (msg.type === "progress" && typeof msg.progress === "number") {
+                    this.downloadProgress = msg.progress;
+                    return;
+                }
+
+                const pendingReq = this.pending.get(msg.id);
+                if (!pendingReq) return;
+                clearTimeout(pendingReq.timer);
+                this.pending.delete(msg.id);
+
+                if (msg.type === "error") {
+                    pendingReq.reject(new Error(msg.error || "Piper WASM worker error"));
+                } else {
+                    pendingReq.resolve(msg);
+                }
+            };
+
+            worker.onerror = (event) => {
+                console.warn("[PiperWasm] Worker unavailable, falling back to server/browser TTS:", event?.message || event);
+                this.failAllPending(new Error(event?.message || "Piper WASM worker failed"));
+                this.isUnavailable = true;
+                this.ready = false;
+                this.terminateWorker();
+            };
+
+            this.worker = worker;
+            return worker;
+        } catch (err) {
+            console.warn("[PiperWasm] Failed to spawn Web Worker (falling back):", (err as Error)?.message || err);
+            this.isUnavailable = true;
+            return null;
+        }
+    }
+
+    private failAllPending(err: Error) {
+        for (const [, req] of this.pending) {
+            clearTimeout(req.timer);
+            req.reject(err);
+        }
+        this.pending.clear();
+    }
+
+    private terminateWorker() {
+        if (this.worker) {
+            try {
+                this.worker.terminate();
+            } catch {}
+            this.worker = null;
+        }
+    }
+
+    private sendWorkerRequest<T>(payload: Record<string, unknown>, timeoutMs: number): Promise<T> {
+        const worker = this.getWorker();
+        if (!worker) {
+            return Promise.reject(new Error("Web Worker unavailable"));
+        }
+
+        const id = this.nextRequestId++;
+        return new Promise<T>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.pending.delete(id);
+                reject(new Error("Piper WASM worker request timed out"));
+            }, timeoutMs);
+
+            this.pending.set(id, {
+                resolve: resolve as (v: unknown) => void,
+                reject,
+                timer,
+            });
+            worker.postMessage({ id, ...payload });
+        });
+    }
 
     /**
-     * Pre-warms and downloads the neural model into browser OPFS storage in the background.
+     * Pre-warms and downloads the neural model inside a background Web Worker.
      */
     async init(): Promise<boolean> {
-        if (typeof window === "undefined") return false;
+        if (typeof window === "undefined" || typeof Worker === "undefined") return false;
         if (this.isUnavailable) return false;
-        if (this.session) return true;
+        if (this.ready) return true;
         if (this.initPromise) return this.initPromise;
 
-        this.isInitializing = true;
         this.initPromise = (async () => {
             try {
-                const tts = await import("@zahid0/piper-tts-web");
-                
-                // Initialize TtsSession with en_US-lessac-medium
-                if (tts.TtsSession) {
-                    this.session = await tts.TtsSession.create({
-                        voiceId: this.voiceId,
-                        progress: (p) => {
-                            if (p && typeof p.loaded === "number" && typeof p.total === "number" && p.total > 0) {
-                                this.downloadProgress = Math.round((p.loaded * 100) / p.total);
-                            }
-                        },
-                        logger: (msg) => {
-                            if (process.env.NODE_ENV === "development") {
-                                console.debug("[PiperWasm]", msg);
-                            }
-                        },
-                    });
-                }
-                this.isInitializing = false;
-                if (!this.session) {
-                    this.isUnavailable = true;
-                    return false;
-                }
+                await this.sendWorkerRequest({ type: "init", voiceId: this.voiceId }, 45_000);
+                this.ready = true;
                 return true;
             } catch (err) {
-                console.warn("[PiperWasm] Client WASM TTS unavailable in current browser environment (falling back to server TTS):", (err as Error)?.message || err);
+                console.warn(
+                    "[PiperWasm] Client WASM TTS unavailable in current browser environment (falling back to server TTS):",
+                    (err as Error)?.message || err
+                );
                 this.isUnavailable = true;
-                this.isInitializing = false;
+                this.ready = false;
+                this.terminateWorker();
                 return false;
             }
         })();
@@ -79,7 +160,7 @@ class PiperWasmService {
      * Checks if the neural model is ready for real-time client inference.
      */
     isReady(): boolean {
-        return Boolean(this.session);
+        return this.ready;
     }
 
     /**
@@ -90,10 +171,10 @@ class PiperWasmService {
     }
 
     /**
-     * Synthesizes text into 22.05kHz WAV audio and synchronized visemes directly in the browser.
+     * Synthesizes text into 22.05kHz WAV audio and synchronized visemes off the main thread.
      */
     async synthesize(text: string): Promise<PiperWasmSynthesisResult | null> {
-        if (typeof window === "undefined") return null;
+        if (typeof window === "undefined" || typeof Worker === "undefined") return null;
         if (this.isUnavailable) return null;
 
         const cleanText = text
@@ -105,55 +186,24 @@ class PiperWasmService {
 
         try {
             const ready = await this.init();
-            if (!ready || !this.session) {
-                return null;
-            }
+            if (!ready) return null;
 
-            const tts = await import("@zahid0/piper-tts-web");
+            const result = await this.sendWorkerRequest<{
+                audio_base64: string;
+                duration_seconds: number;
+                sample_rate: number;
+            }>({ type: "synthesize", text: cleanText, voiceId: this.voiceId }, 25_000);
 
-            let wavBlob: Blob | null = null;
+            if (!result?.audio_base64) return null;
 
-            if (typeof (this.session as { predict: (t: string) => Promise<Blob> }).predict === "function") {
-                wavBlob = await (this.session as { predict: (t: string) => Promise<Blob> }).predict(cleanText);
-            } else {
-                wavBlob = await tts.predict(
-                    {
-                        text: cleanText,
-                        voiceId: this.voiceId,
-                    },
-                    (p) => {
-                        if (p && typeof p.loaded === "number" && typeof p.total === "number" && p.total > 0) {
-                            this.downloadProgress = Math.round((p.loaded * 100) / p.total);
-                        }
-                    }
-                );
-            }
-
-            if (!wavBlob) return null;
-
-            // Convert WAV blob to Base64
-            const arrayBuffer = await wavBlob.arrayBuffer();
-            const bytes = new Uint8Array(arrayBuffer);
-            let binary = "";
-            const chunkSize = 8192;
-            for (let i = 0; i < bytes.length; i += chunkSize) {
-                binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
-            }
-            const audio_base64 = btoa(binary);
-
-            // Compute exact duration from 22.05kHz 16-bit PCM WAV header (44 byte header, 44100 bytes/sec)
-            const pcmBytes = Math.max(0, bytes.length - 44);
-            const duration_seconds = Math.max(0.5, pcmBytes / 44100);
-
-            // Generate phonetically timed ARKit visemes matching the exact duration
-            const visemes = this.generateTimedVisemes(cleanText, duration_seconds);
+            const visemes = this.generateTimedVisemes(cleanText, result.duration_seconds);
 
             return {
-                audio_base64,
-                sample_rate: 22050,
-                duration_seconds,
+                audio_base64: result.audio_base64,
+                sample_rate: result.sample_rate || 22050,
+                duration_seconds: result.duration_seconds,
                 visemes,
-                engine: "Piper WASM (Client Neural)",
+                engine: "Piper WASM Worker (Client Neural)",
             };
         } catch (err) {
             console.warn("[PiperWasm] Client-side synthesis encountered error, falling back:", err);
@@ -162,53 +212,10 @@ class PiperWasmService {
     }
 
     /**
-     * Converts text into phonetically timed ARKit visemes mapped to the exact duration of speech.
+     * Converts text into weighted, digraph-aware ARKit visemes across the speech duration.
      */
     private generateTimedVisemes(text: string, durationSec: number): VisemeCue[] {
-        const words = text.toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-        const visemes: VisemeCue[] = [];
-        if (words.length === 0 || durationSec <= 0) return visemes;
-
-        const wordDuration = durationSec / words.length;
-        let currentTime = 0;
-
-        for (const word of words) {
-            const step = wordDuration / Math.max(word.length, 1);
-            for (let i = 0; i < word.length; i++) {
-                const char = word[i];
-                const next = word[i + 1] || "";
-                let target = "aa";
-                let intensity = 0.65;
-
-                if (char === "a" || (char === "a" && next === "r")) {
-                    target = "aa";
-                    intensity = 0.75;
-                } else if (char === "e" || char === "i") {
-                    target = "ee";
-                    intensity = 0.65;
-                } else if (char === "o" || char === "u") {
-                    target = "oo";
-                    intensity = 0.70;
-                } else if (char === "f" || char === "v") {
-                    target = "fv";
-                    intensity = 0.55;
-                } else if (char === "m" || char === "b" || char === "p") {
-                    target = "mbp";
-                    intensity = 0.60;
-                } else {
-                    target = "ch";
-                    intensity = 0.50;
-                }
-
-                visemes.push({
-                    viseme: target,
-                    time: Math.round(currentTime * 1000) / 1000,
-                    intensity,
-                });
-                currentTime += step;
-            }
-        }
-        return visemes;
+        return buildWeightedVisemes(text, durationSec);
     }
 }
 

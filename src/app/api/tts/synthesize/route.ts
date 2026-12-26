@@ -71,12 +71,69 @@ function resolveScriptPath(): string | null {
 }
 
 /**
- * Checks if standalone Piper TTS microservice is running without spawning external terminal windows.
+ * Auto-spawns the standalone Piper TTS microservice in the background (hidden window)
+ * when running locally in dev (or when TTS_AUTO_SPAWN=true).
+ * Disabled in production by default so serverless hosts (e.g. AWS Amplify) never spawn Python.
  */
 function ensureTtsDaemonRunning(): boolean {
-    // Disabled auto-spawn to prevent unwanted background terminal popups.
-    // Client-side WebAssembly (piperWasmService) handles synthesis directly in-browser.
-    return false;
+    if (process.env.NODE_ENV === "production" && process.env.TTS_AUTO_SPAWN !== "true") {
+        return false;
+    }
+
+    const now = Date.now();
+    if (isSpawningDaemon || now - lastSpawnAttempt < 15_000) {
+        return false;
+    }
+
+    const pythonPath = resolvePythonPath();
+    const scriptPath = resolveScriptPath();
+    if (!pythonPath || !scriptPath) {
+        console.warn("[TTS API Proxy] Auto-spawn skipped: Python or standalone_tts_server.py not found.");
+        return false;
+    }
+
+    isSpawningDaemon = true;
+    lastSpawnAttempt = now;
+
+    try {
+        // Use python.exe with detached: false + windowsHide: true on Windows:
+        // - suppresses the CMD popup window
+        // - keeps valid stdout/stderr handles so print() and uvicorn never crash (unlike pythonw.exe)
+        const child = spawn(pythonPath, [scriptPath, "--port", STANDALONE_PORT], {
+            cwd: path.dirname(scriptPath),
+            detached: process.platform !== "win32",
+            stdio: ["ignore", "ignore", "pipe"],
+            windowsHide: true,
+        });
+        let stderrBuffer = "";
+        child.stderr?.on("data", (chunk: Buffer) => {
+            if (stderrBuffer.length < 1024) {
+                stderrBuffer += chunk.toString("utf8");
+            }
+        });
+        child.on("error", (err) => {
+            console.warn("[TTS API Proxy] Failed to auto-spawn Piper TTS server:", err.message);
+            isSpawningDaemon = false;
+        });
+        child.on("exit", (code) => {
+            isSpawningDaemon = false;
+            if (code && code !== 0) {
+                const detail = stderrBuffer.trim() ? `: ${stderrBuffer.trim().slice(0, 500)}` : "";
+                console.warn(`[TTS API Proxy] Piper TTS server exited with code ${code}${detail}`);
+            }
+        });
+        (child.stderr as (NodeJS.ReadableStream & { unref?: () => void }) | null)?.unref?.();
+        child.unref();
+        return true;
+    } catch (err) {
+        console.warn("[TTS API Proxy] Error spawning Piper TTS server:", err);
+        isSpawningDaemon = false;
+        return false;
+    } finally {
+        setTimeout(() => {
+            isSpawningDaemon = false;
+        }, 15_000).unref?.();
+    }
 }
 
 /**

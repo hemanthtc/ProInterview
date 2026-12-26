@@ -9,8 +9,6 @@ import {
 } from "@/utils/interviewHelper";
 import { getSarvamKey, sarvamChatCompletion } from "@/utils/sarvam";
 import { getVerifiedSession } from "@/utils/auth";
-import connectDB from "@/utils/db";
-import User from "@/models/User";
 import { checkAndIncrementUsage } from "@/utils/usageMeter";
 import { ANTI_LEAK_SUFFIX } from "@/utils/promptGuard";
 import { enforceRateLimit, jsonError } from "@/utils/http";
@@ -36,6 +34,10 @@ export async function POST(req: NextRequest) {
         let userPlan = "Free Tier";
         if (session) {
             try {
+                const [{ default: connectDB }, { default: User }] = await Promise.all([
+                    import("@/utils/db"),
+                    import("@/models/User"),
+                ]);
                 await connectDB();
                 const user = await User.findOne({ identifier: session.identifier }).select("subscriptionPlan").lean();
                 userPlan = (user as { subscriptionPlan?: string } | null)?.subscriptionPlan || "Free Tier";

@@ -59,9 +59,6 @@ async function seedDefaultOrgAccounts() {
 
 export async function POST(req: NextRequest) {
     try {
-        await connectDB();
-        await seedDefaultOrgAccounts();
-
         const { identifier, password, loginMode, orgSubMode } = await req.json() as {
             identifier?: string;
             password?: string;
@@ -80,6 +77,9 @@ export async function POST(req: NextRequest) {
                 { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
             );
         }
+
+        await connectDB();
+        await seedDefaultOrgAccounts();
 
         let account: InstanceType<typeof User> | InstanceType<typeof OrgAdmin> | InstanceType<typeof OrgEmployee> | null = null;
         let resolvedOrgRole: AccountType = "user";

@@ -7,6 +7,15 @@ Usage:
 """
 
 import argparse
+import os
+import sys
+
+# Ensure stdout/stderr are never None if launched via windowless pythonw.exe
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
