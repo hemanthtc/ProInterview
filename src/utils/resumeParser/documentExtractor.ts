@@ -83,7 +83,7 @@ export function extractDocxXmlContent(xmlString: string): string {
 
     // 1. Convert tables: replace rows and cells with structured text
     // Replace <w:tc...> with space or tab and closing </w:tc> with " | "
-    let processed = xmlString.replace(/<w:tbl[\s\S]*?<\/w:tbl>/g, (tableMatch) => {
+    const processed = xmlString.replace(/<w:tbl[\s\S]*?<\/w:tbl>/g, (tableMatch) => {
         const rows: string[] = [];
         const rowRegex = /<w:tr[\s\S]*?<\/w:tr>/g;
         let rowMatch;

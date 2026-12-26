@@ -173,7 +173,7 @@ function recoverMissingDegree(text: string, pattern: RegExp): CanonicalEducation
             const isInst = /\b(institute|university|college|polytechnic|school|academy)\b/i.test(nextLine);
 
             let degree = line;
-            let institution = isInst ? nextLine : "Institution";
+            const institution = isInst ? nextLine : "Institution";
             let startDate = "";
             let endDate = "";
 

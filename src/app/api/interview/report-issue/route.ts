@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
             diagnostics = {},
         } = body;
 
-        let userIdentifier = session?.identifier?.toLowerCase() || "interview_candidate";
+        const userIdentifier = session?.identifier?.toLowerCase() || "interview_candidate";
         let userName = "Interview Candidate";
 
         if (session?.identifier) {

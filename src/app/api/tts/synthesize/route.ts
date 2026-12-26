@@ -99,8 +99,8 @@ function ensureTtsDaemonRunning(): boolean {
         // Use python.exe with detached: false + windowsHide: true on Windows:
         // - suppresses the CMD popup window
         // - keeps valid stdout/stderr handles so print() and uvicorn never crash (unlike pythonw.exe)
-        const child = spawn(pythonPath, [scriptPath, "--port", STANDALONE_PORT], {
-            cwd: path.dirname(scriptPath),
+        const child = spawn(/*turbopackIgnore: true*/ pythonPath, [scriptPath, "--port", STANDALONE_PORT], {
+            cwd: path.dirname(/*turbopackIgnore: true*/ scriptPath),
             detached: process.platform !== "win32",
             stdio: ["ignore", "ignore", "pipe"],
             windowsHide: true,
