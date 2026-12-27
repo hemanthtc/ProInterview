@@ -4,6 +4,7 @@ Provides local speech synthesis and synchronized visemes for 3D digital human av
 """
 
 import base64
+import importlib
 import importlib.util
 import io
 from pathlib import Path
@@ -44,11 +45,14 @@ class PiperTTS:
                     f"Ensure the .onnx model is present in the models/ directory."
                 )
             try:
-                from piper import PiperVoice
+                from piper_tts import PiperVoice
             except ImportError:
-                raise ImportError(
-                    "piper-tts library not installed. Please install it using: pip install piper-tts"
-                )
+                try:
+                    PiperVoice = importlib.import_module("piper").PiperVoice
+                except ImportError:
+                    raise ImportError(
+                        "piper-tts library not installed. Please install it using: pip install piper-tts"
+                    )
 
             self._voice = PiperVoice.load(
                 str(self.model_path),
@@ -58,8 +62,12 @@ class PiperTTS:
         return self._voice
 
     def is_available(self) -> bool:
-        """Check if model files exist and the piper package is importable."""
-        return self.model_path.exists() and importlib.util.find_spec("piper") is not None
+        """Check if model files exist and the piper_tts/piper package is importable."""
+        has_pkg = (
+            importlib.util.find_spec("piper_tts") is not None
+            or importlib.util.find_spec("piper") is not None
+        )
+        return self.model_path.exists() and has_pkg
 
     def synthesize(self, text: str, speed: float = 1.0) -> Dict[str, Any]:
         """
@@ -89,13 +97,16 @@ class PiperTTS:
         clamped_speed = max(0.5, min(2.0, float(speed)))
         length_scale = 1.0 / clamped_speed
 
-        # Generate audio chunks across piper-tts 1.2.x and 1.3+ without unused include_alignments
+        # Generate audio chunks across piper-tts 1.2.x–1.9+ without unused include_alignments
         try:
-            from piper.config import SynthesisConfig
+            try:
+                from piper_tts.config import SynthesisConfig
+            except ImportError:
+                SynthesisConfig = importlib.import_module("piper.config").SynthesisConfig
 
             syn_config = SynthesisConfig(length_scale=length_scale)
             chunks = list(voice.synthesize(text, syn_config=syn_config))
-        except (ImportError, TypeError):
+        except (ImportError, AttributeError, TypeError):
             try:
                 chunks = list(voice.synthesize(text, length_scale=length_scale))
             except TypeError:

@@ -8,9 +8,9 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 
 try:
-    from .piper_tts import piper_tts
+    from .piper_engine import piper_tts
 except ImportError:
-    from piper_tts import piper_tts
+    from piper_engine import piper_tts
 
 router = APIRouter(tags=["TTS & Lip-Sync"])
 
