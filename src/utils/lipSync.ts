@@ -1,8 +1,11 @@
 /**
- * Word-accurate English viseme timing & audio-waveform alignment helper.
- * Maps words (with digraph awareness and punctuation pauses) to ARKit viseme cues
- * and optionally aligns them against the real decoded PCM audio envelope so mouth
- * movement matches actual spoken words, syllables, and pauses.
+ * Word-accurate English viseme timing, engine-cue validation, & audio-waveform alignment helper.
+ *
+ * Strategy:
+ * 1. Prefer valid engine-provided phoneme/viseme timestamps whenever available.
+ * 2. Normalize and validate all incoming viseme cues against actual decoded audio duration.
+ * 3. Fall back to weighted, digraph-aware text estimates only when reliable engine timestamps are absent.
+ * 4. Always modulate & gate mouth activity using real 15ms PCM RMS energy so genuine silence closes the mouth.
  */
 
 export interface LipSyncCue {
@@ -16,6 +19,125 @@ export interface LiveLipSyncState {
     viseme: string;
     intensity: number;
     energy: number;
+}
+
+const VISEME_ALIASES: Record<string, string> = {
+    sil: "sil",
+    silence: "sil",
+    pause: "sil",
+    pau: "sil",
+    _: "sil",
+    rest: "sil",
+    aa: "aa",
+    ah: "aa",
+    ae: "aa",
+    ay: "aa",
+    aw: "aa",
+    a: "aa",
+    ar: "aa",
+    ee: "ee",
+    ey: "ee",
+    ih: "ee",
+    iy: "ee",
+    eh: "ee",
+    y: "ee",
+    i: "ee",
+    e: "ee",
+    oo: "oo",
+    uw: "oo",
+    uh: "oo",
+    w: "oo",
+    u: "oo",
+    oh: "oh",
+    ao: "oh",
+    ow: "oh",
+    oy: "oh",
+    o: "oh",
+    ch: "ch",
+    sh: "ch",
+    jh: "ch",
+    zh: "ch",
+    s: "ch",
+    z: "ch",
+    th: "ch",
+    dh: "ch",
+    t: "ch",
+    d: "ch",
+    n: "ch",
+    l: "ch",
+    r: "oh",
+    k: "aa",
+    g: "aa",
+    fv: "fv",
+    f: "fv",
+    v: "fv",
+    mbp: "mbp",
+    m: "mbp",
+    b: "mbp",
+    p: "mbp",
+};
+
+/**
+ * Normalizes an incoming viseme/phoneme label into the canonical ARKit viseme group.
+ */
+export function normalizeVisemeName(raw: unknown): string | null {
+    if (typeof raw !== "string") return null;
+    const key = raw.trim().toLowerCase();
+    if (!key) return null;
+    return VISEME_ALIASES[key] ?? null;
+}
+
+/**
+ * Validates, normalizes, clamps, and sorts engine-provided viseme timestamps.
+ * Returns an empty array if the input is missing, malformed, or lacks usable cues.
+ */
+export function validateAndNormalizeVisemes(
+    rawCues: unknown,
+    durationSec: number
+): LipSyncCue[] {
+    if (!Array.isArray(rawCues) || rawCues.length === 0) return [];
+    const maxTime = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+
+    const valid: LipSyncCue[] = [];
+    for (let i = 0; i < rawCues.length; i++) {
+        const entry = rawCues[i] as Record<string, unknown> | null | undefined;
+        if (!entry || typeof entry !== "object") continue;
+
+        const viseme = normalizeVisemeName(entry.viseme);
+        const time = typeof entry.time === "number" ? entry.time : Number.NaN;
+        if (!viseme || !Number.isFinite(time) || time < 0) continue;
+        if (time > maxTime + 0.25) continue;
+
+        const clampedTime = Math.min(time, maxTime);
+        const rawIntensity = typeof entry.intensity === "number" && Number.isFinite(entry.intensity)
+            ? entry.intensity
+            : (viseme === "sil" ? 0 : 0.7);
+        const intensity = viseme === "sil" ? 0 : Math.max(0, Math.min(1, rawIntensity));
+
+        valid.push({
+            viseme,
+            time: Math.round(clampedTime * 1000) / 1000,
+            intensity: Math.round(intensity * 100) / 100,
+        });
+    }
+
+    if (valid.length === 0) return [];
+
+    // Ensure at least one valid non-silence cue exists; otherwise treat as unreliable unless purely silent
+    const hasSpokenCue = valid.some((c) => c.viseme !== "sil" && c.intensity > 0);
+    if (!hasSpokenCue) return [];
+
+    valid.sort((a, b) => a.time - b.time);
+
+    // Ensure neutral closing cue at start/end
+    if (valid[0].time > 0.05) {
+        valid.unshift({ viseme: "sil", time: 0, intensity: 0 });
+    }
+    if (Number.isFinite(maxTime) && valid[valid.length - 1].viseme !== "sil") {
+        valid.push({ viseme: "sil", time: Math.round(maxTime * 1000) / 1000, intensity: 0 });
+    }
+
+    return valid;
 }
 
 /**
@@ -33,7 +155,6 @@ export function wordToVisemes(rawWord: string): string[] {
         const pair = word.slice(i, i + 2);
         const ch = word[i];
 
-        // Common English digraphs & vowel teams
         if (pair === "th" || pair === "sh" || pair === "ch" || pair === "zh" || pair === "ng") {
             out.push("ch");
             i += 2;
@@ -44,7 +165,7 @@ export function wordToVisemes(rawWord: string): string[] {
             i += 2;
             continue;
         }
-        if (pair === "oo" || pair === "ou" || pair === "ue" || pair === "ew") {
+        if (pair === "oo" || pair === "ou" || pair === "ue" || pair === "ew" || pair === "wh") {
             out.push("oo");
             i += 2;
             continue;
@@ -64,11 +185,6 @@ export function wordToVisemes(rawWord: string): string[] {
             i += 2;
             continue;
         }
-        if (pair === "wh") {
-            out.push("oo");
-            i += 2;
-            continue;
-        }
 
         // Skip trailing silent 'e' only when another vowel precedes it (e.g. "make", "time", not "she"/"the")
         if (ch === "e" && i === word.length - 1 && word.length > 2 && /[aeiouy]/.test(word.slice(0, -1))) {
@@ -76,7 +192,6 @@ export function wordToVisemes(rawWord: string): string[] {
             continue;
         }
 
-        // Single-character mapping
         let v: string;
         if (ch === "a" || ch === "h" || ch === "k" || ch === "g") {
             v = "aa";
@@ -91,11 +206,9 @@ export function wordToVisemes(rawWord: string): string[] {
         } else if (ch === "m" || ch === "b" || ch === "p") {
             v = "mbp";
         } else {
-            // c, d, j, l, n, s, t, x, z
             v = "ch";
         }
 
-        // Collapse duplicate consecutive non-mbp visemes for cleaner articulation
         if (out[out.length - 1] !== v || v === "mbp") {
             out.push(v);
         }
@@ -110,14 +223,13 @@ function wordWeight(rawWord: string): number {
     if (!clean) return 0.5;
     const vowels = (clean.match(/[aeiouy]+/g) || []).length;
     let weight = Math.max(1.0, vowels * 1.15 + clean.length * 0.28);
-    // Add pause weight after punctuation
     if (/[.!?]$/.test(rawWord)) weight += 2.2;
     else if (/[,;:—-]$/.test(rawWord)) weight += 1.2;
     return weight;
 }
 
 /**
- * Generates weighted, digraph-aware viseme cues for text across [startTime, endTime].
+ * Generates weighted, digraph-aware viseme cues for text across [startOffset, startOffset + durationSec].
  */
 export function buildWeightedVisemes(
     text: string,
@@ -184,20 +296,9 @@ export function buildWeightedVisemes(
 }
 
 /**
- * Aligns text visemes directly to a decoded AudioBuffer's real RMS energy envelope.
- * Detects leading/trailing silence and modulates/gates every cue against real amplitude
- * so the avatar's mouth opens on actual speech and closes on real pauses.
+ * Computes a 15ms RMS amplitude envelope and detects active speech boundaries.
  */
-export function buildAudioSyncedVisemes(
-    text: string,
-    samples: Float32Array,
-    sampleRate: number,
-    fallbackCues: LipSyncCue[] = []
-): LipSyncCue[] {
-    const durationSec = samples.length / Math.max(1, sampleRate);
-    if (durationSec <= 0 || samples.length === 0) return fallbackCues;
-
-    // 1. Measure 15ms RMS envelope
+function computeRmsEnvelope(samples: Float32Array, sampleRate: number) {
     const frameSize = Math.max(1, Math.floor(sampleRate * 0.015));
     const frameCount = Math.ceil(samples.length / frameSize);
     const rmsFrames = new Float32Array(frameCount);
@@ -216,11 +317,6 @@ export function buildAudioSyncedVisemes(
         if (rms > peakRms) peakRms = rms;
     }
 
-    if (peakRms < 0.004) {
-        return [{ viseme: "sil", time: 0, intensity: 0 }];
-    }
-
-    // 2. Trim leading & trailing silence so first/last word line up accurately
     const silenceThreshold = Math.max(0.012, peakRms * 0.14);
     let firstActiveFrame = 0;
     while (firstActiveFrame < frameCount && rmsFrames[firstActiveFrame] < silenceThreshold) {
@@ -231,39 +327,65 @@ export function buildAudioSyncedVisemes(
         lastActiveFrame--;
     }
 
-    const speechStart = (firstActiveFrame * frameSize) / sampleRate;
-    const speechEnd = Math.min(durationSec, ((lastActiveFrame + 1) * frameSize) / sampleRate);
-    const activeDuration = Math.max(0.08, speechEnd - speechStart);
+    const durationSec = samples.length / Math.max(1, sampleRate);
+    return {
+        frameSize,
+        frameCount,
+        rmsFrames,
+        peakRms,
+        speechStart: (firstActiveFrame * frameSize) / sampleRate,
+        speechEnd: Math.min(durationSec, ((lastActiveFrame + 1) * frameSize) / sampleRate),
+        durationSec,
+    };
+}
 
-    // 3. Build weighted word/digraph cues across the actual active speech span
-    const baseCues = text.trim()
-        ? buildWeightedVisemes(text, activeDuration, speechStart)
-        : fallbackCues;
+/**
+ * Modulates and silence-gates existing viseme cues against real PCM RMS energy
+ * while preserving the cues' exact timestamps (never overwrites engine timing).
+ */
+export function gateVisemesWithAudioEnergy(
+    cues: LipSyncCue[],
+    samples: Float32Array,
+    sampleRate: number
+): LipSyncCue[] {
+    if (cues.length === 0) return [{ viseme: "sil", time: 0, intensity: 0 }];
+    if (samples.length === 0 || sampleRate <= 0) return cues;
 
-    // 4. Sample real RMS envelope at each cue and inject real silence gates
+    const env = computeRmsEnvelope(samples, sampleRate);
+    if (env.peakRms < 0.004) {
+        return [{ viseme: "sil", time: 0, intensity: 0 }];
+    }
+
     const windowFrames = 2; // ±30ms smoothing window
-    const aligned: LipSyncCue[] = [];
-    for (let i = 0; i < baseCues.length; i++) {
-        const cue = baseCues[i];
-        const centerFrame = Math.min(frameCount - 1, Math.max(0, Math.floor((cue.time * sampleRate) / frameSize)));
+    const out: LipSyncCue[] = [];
+
+    for (let i = 0; i < cues.length; i++) {
+        const cue = cues[i];
+        const centerFrame = Math.min(
+            env.frameCount - 1,
+            Math.max(0, Math.floor((cue.time * sampleRate) / env.frameSize))
+        );
         let localRms = 0;
         let count = 0;
-        for (let f = Math.max(0, centerFrame - windowFrames); f <= Math.min(frameCount - 1, centerFrame + windowFrames); f++) {
-            localRms += rmsFrames[f];
+        for (
+            let f = Math.max(0, centerFrame - windowFrames);
+            f <= Math.min(env.frameCount - 1, centerFrame + windowFrames);
+            f++
+        ) {
+            localRms += env.rmsFrames[f];
             count++;
         }
         const avgRms = count > 0 ? localRms / count : 0;
-        const norm = Math.min(1.0, avgRms / Math.max(0.02, peakRms * 0.72));
+        const norm = Math.min(1.0, avgRms / Math.max(0.02, env.peakRms * 0.72));
 
         if (cue.viseme === "sil" || norm < 0.12) {
-            // Preserve mbp closure briefly even on low energy (lips visibly press together)
             if (cue.viseme === "mbp") {
-                aligned.push({ viseme: "mbp", time: cue.time, intensity: Math.max(0.45, cue.intensity * 0.7) });
+                out.push({ viseme: "mbp", time: cue.time, intensity: Math.max(0.45, cue.intensity * 0.7) });
             } else {
-                aligned.push({ viseme: "sil", time: cue.time, intensity: 0 });
+                out.push({ viseme: "sil", time: cue.time, intensity: 0 });
             }
         } else {
-            aligned.push({
+            out.push({
                 viseme: cue.viseme,
                 time: cue.time,
                 intensity: Math.round(Math.min(1.0, cue.intensity * (0.42 + norm * 0.68)) * 100) / 100,
@@ -271,9 +393,74 @@ export function buildAudioSyncedVisemes(
         }
     }
 
-    // 5. Ensure mouth closes cleanly at speech end
-    if (aligned.length === 0 || aligned[aligned.length - 1].viseme !== "sil") {
-        aligned.push({ viseme: "sil", time: Math.round(speechEnd * 1000) / 1000, intensity: 0 });
+    if (out.length === 0 || out[out.length - 1].viseme !== "sil") {
+        out.push({ viseme: "sil", time: Math.round(env.speechEnd * 1000) / 1000, intensity: 0 });
     }
-    return aligned;
+    return out;
+}
+
+/**
+ * Aligns text-estimated visemes to a decoded AudioBuffer's real RMS energy envelope.
+ * Used as a fallback only when reliable engine-provided timestamps are unavailable.
+ */
+export function buildAudioSyncedVisemes(
+    text: string,
+    samples: Float32Array,
+    sampleRate: number,
+    fallbackCues: LipSyncCue[] = []
+): LipSyncCue[] {
+    const durationSec = samples.length / Math.max(1, sampleRate);
+    if (durationSec <= 0 || samples.length === 0) return fallbackCues;
+
+    const env = computeRmsEnvelope(samples, sampleRate);
+    if (env.peakRms < 0.004) {
+        return [{ viseme: "sil", time: 0, intensity: 0 }];
+    }
+
+    const activeDuration = Math.max(0.08, env.speechEnd - env.speechStart);
+    const baseCues = text.trim()
+        ? buildWeightedVisemes(text, activeDuration, env.speechStart)
+        : fallbackCues;
+
+    return gateVisemesWithAudioEnergy(baseCues, samples, sampleRate);
+}
+
+/**
+ * Resolves the best viseme timeline for decoded audio:
+ * 1. Valid engine-provided timestamps (preserved verbatim, modulated/gated by real RMS energy).
+ * 2. Text-derived weighted visemes aligned to real RMS envelope (fallback only).
+ */
+export function resolveSyncedVisemes(options: {
+    text?: string;
+    engineVisemes?: unknown;
+    samples: Float32Array;
+    sampleRate: number;
+}): { cues: LipSyncCue[]; source: "engine" | "text_fallback" | "silence" } {
+    const durationSec = options.samples.length / Math.max(1, options.sampleRate);
+    if (durationSec <= 0 || options.samples.length === 0) {
+        return { cues: [{ viseme: "sil", time: 0, intensity: 0 }], source: "silence" };
+    }
+
+    const env = computeRmsEnvelope(options.samples, options.sampleRate);
+    if (env.peakRms < 0.004) {
+        return { cues: [{ viseme: "sil", time: 0, intensity: 0 }], source: "silence" };
+    }
+
+    const validatedEngine = validateAndNormalizeVisemes(options.engineVisemes, durationSec);
+    if (validatedEngine.length > 0) {
+        return {
+            cues: gateVisemesWithAudioEnergy(validatedEngine, options.samples, options.sampleRate),
+            source: "engine",
+        };
+    }
+
+    const text = (options.text || "").trim();
+    if (!text) {
+        return { cues: [{ viseme: "sil", time: 0, intensity: 0 }], source: "silence" };
+    }
+
+    return {
+        cues: buildAudioSyncedVisemes(text, options.samples, options.sampleRate),
+        source: "text_fallback",
+    };
 }

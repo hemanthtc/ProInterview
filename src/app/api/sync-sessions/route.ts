@@ -12,6 +12,7 @@ import {
     MAX_SYNCED_PREP_PACKS,
     MAX_SYNCED_SESSIONS,
 } from "@/utils/progressCaps";
+import { invalidateAttemptMemoryCache } from "@/utils/interviewAttemptMemory";
 
 export const dynamic = "force-dynamic";
 
@@ -349,6 +350,7 @@ export async function POST(req: NextRequest) {
         }
 
         await blob.save();
+        invalidateAttemptMemoryCache(session.identifier);
 
         return NextResponse.json({
             ok: true,
@@ -458,6 +460,7 @@ export async function DELETE(req: NextRequest) {
         }
 
         await blob.save();
+        invalidateAttemptMemoryCache(session.identifier);
 
         return NextResponse.json({
             ok: true,

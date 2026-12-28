@@ -4,7 +4,7 @@ import { companyBankPromptBlock, resolveCompanyBank } from "@/data/companyBanks"
 import {
     buildHrPersonaBlock,
     buildRealisticProfileSection,
-    formatGeminiParts,
+    buildGeminiConversationContents,
 } from "@/utils/interviewHelper";
 import { getSarvamKey, sarvamChatCompletion } from "@/utils/sarvam";
 import { getVerifiedSession } from "@/utils/auth";
@@ -127,23 +127,19 @@ ${ANTI_LEAK_SUFFIX}`;
             }
         }
 
-        const conversationContents = [
-            { role: "user", parts: [{ text: systemPrompt }] },
-            { role: "model", parts: [{ text: "[MODE:CHAT] Understood. I'm ready to begin." }] },
-            ...history.map((msg: any) => ({
-                role: msg.role === "assistant" ? "model" : "user",
-                parts: formatGeminiParts(msg.content, msg.attachment)
-            })),
-            { role: "user", parts: formatGeminiParts(message || "Hello!", attachment) }
-        ];
+        const conversationContents = buildGeminiConversationContents(
+            systemPrompt,
+            history,
+            message || "Hello!",
+            attachment
+        );
 
         let responseResult: string;
         try {
             responseResult = await generateWithFallback({ contents: conversationContents }, {
                 model: "gemini-3-flash-preview",
                 generationConfig: { temperature: 0.7 },
-                timeout: 20000
-
+                timeout: 28000
             });
         } catch (genErr: any) {
             console.warn("Realistic Interviewer Gemini error, using fallback message:", genErr?.message || genErr);

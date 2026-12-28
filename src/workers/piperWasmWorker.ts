@@ -40,6 +40,25 @@ async function ensureSession(voiceId: string): Promise<{ predict: (text: string)
     }
 
     initPromise = (async () => {
+        // Keep onnxruntime-web single-threaded inside this dedicated Web Worker.
+        // Multi-threaded mode spawns cross-origin pthread Workers from cdn.jsdelivr.net,
+        // which browsers block with SecurityError when crossOriginIsolated is true.
+        const ort = await import("onnxruntime-web");
+        if (ort?.env?.wasm) {
+            ort.env.wasm.proxy = false;
+            try {
+                Object.defineProperty(ort.env.wasm, "numThreads", {
+                    get: () => 1,
+                    set: () => {
+                        // Prevent @zahid0/piper-tts-web from overwriting numThreads to hardwareConcurrency
+                    },
+                    configurable: true,
+                });
+            } catch {
+                ort.env.wasm.numThreads = 1;
+            }
+        }
+
         const tts = await import("@zahid0/piper-tts-web");
         if (!tts.TtsSession) {
             throw new Error("TtsSession unavailable in @zahid0/piper-tts-web");

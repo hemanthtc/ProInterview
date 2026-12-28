@@ -84,42 +84,43 @@ export function promptCacheKey(namespace: string, ...parts: unknown[]): string {
 }
 
 // Real, currently valid Gemini models for text generateContent, ordered by preference.
-// Fast, sub-2s models (gemini-2.5-flash, gemini-3-flash-preview, gemini-3.1-flash-lite, gemini-3.5-flash)
-// are prioritized first to guarantee immediate responsiveness during interviews.
+// Fast flash/flash-lite models are prioritized first to keep interviews responsive.
 export const ADVANCED_CANDIDATE_MODELS = [
   "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.6-flash",
   "gemini-2.0-flash",
   "gemini-2.0-flash-lite",
-  "gemini-1.5-flash",
   "gemini-flash-latest",
   "gemini-flash-lite-latest",
-  "gemini-2.0-pro-exp",
-  "gemini-1.5-pro",
   "gemini-pro-latest",
 ];
 
+const NON_TEXT_MODEL_RE = /(embedding|imagen|tts|audio|live|aqa|learnlm|veo|robotics|computer-use|deep-research|nano-banana|image)/i;
+
 /**
  * Given a list of models a key supports, keep only text/multimodal models and order them
- * flash-first (faster/cheaper) so the working model is hit on the first try.
+ * flash-first (faster/cheaper) so a working active model is hit on the first try.
  */
 export function preferTextModels(models: string[]): string[] {
-  const isTextModel = (m: string) =>
-    !/(embedding|imagen|tts|audio|live|aqa|learnlm|veo|robotics)/i.test(m) &&
-    !/(2\.5|3\.1|3\.5|3\.8)/i.test(m);
+  const isTextModel = (m: string) => !NON_TEXT_MODEL_RE.test(m);
   const score = (m: string) => {
     let s = 0;
     if (m === "gemini-3-flash-preview") s -= 50;
-    if (m === "gemini-2.0-flash") s -= 45;
-    if (m === "gemini-2.0-flash-lite") s -= 40;
-    if (m === "gemini-1.5-flash") s -= 35;
-    if (m === "gemini-flash-latest") s -= 30;
-    if (m === "gemini-flash-lite-latest") s -= 25;
-    if (m === "gemini-2.0-pro-exp") s -= 15;
-    if (m === "gemini-1.5-pro") s -= 10;
+    if (m === "gemini-3.5-flash-lite") s -= 48;
+    if (m === "gemini-3.5-flash") s -= 46;
+    if (m === "gemini-3.6-flash") s -= 44;
+    if (m === "gemini-2.0-flash") s -= 32;
+    if (m === "gemini-2.0-flash-lite") s -= 30;
+    if (m === "gemini-flash-latest") s -= 26;
+    if (m === "gemini-flash-lite-latest") s -= 24;
+    if (m === "gemini-2.5-flash") s -= 20;
+    if (m === "gemini-2.5-flash-lite") s -= 18;
     if (m === "gemini-pro-latest") s -= 5;
     if (m.includes("flash")) s -= 5;
     if (m.includes("latest")) s -= 3;
-    if (m.includes("lite")) s += 1;
+    if (m.includes("lite")) s -= 1;
     if (m.includes("pro")) s += 5;
     return s;
   };
@@ -144,7 +145,7 @@ export async function fetchKeySupportedModels(apiKey?: string): Promise<string[]
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`, {
             method: "GET",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(2000),
         });
         if (!res.ok) return [];
         const json = await res.json();
@@ -169,10 +170,7 @@ export async function generateWithFallback(
     const keys = getAllGeminiApiKeys();
     if (keys.length === 0) throw new Error("GEMINI_API_KEY is not configured");
 
-    let rawModel = options.model || "gemini-2.0-flash";
-    if (/(2\.5|3\.1|3\.5|3\.8)/i.test(rawModel) && !rawModel.includes("preview")) {
-        rawModel = "gemini-2.0-flash";
-    }
+    const rawModel = options.model || "gemini-3-flash-preview";
     const primaryModel = rawModel;
     // Total execution budget across all candidate models (respect caller's timeout up to 45s for deep generations like resume synthesis)
     const overallTimeout = Math.min(options.timeout ?? 32000, 45000);
@@ -202,11 +200,10 @@ export async function generateWithFallback(
             primaryModel,
             "gemini-3-flash-preview",
             ...ADVANCED_CANDIDATE_MODELS,
-        ])).filter(m => 
-            !/(embedding|imagen|tts|audio|live|aqa|learnlm|veo|robotics)/i.test(m) &&
+        ])).filter(m =>
+            !NON_TEXT_MODEL_RE.test(m) &&
             m !== "gemini-2.0-pro-exp-02-05" &&
-            m !== "gemini-2.0-flash-thinking-exp-01-21" &&
-            (!/(2\.5|3\.1|3\.5|3\.8)/i.test(m) || m.includes("preview"))
+            m !== "gemini-2.0-flash-thinking-exp-01-21"
         );
 
         const activeModels = candidateList.filter((m) => {
@@ -244,8 +241,13 @@ export async function generateWithFallback(
                     { timeout: thisModelTimeout }
                 );
                 const result = await model.generateContent(requestPayload);
+                const text = result.response.text();
+                if (!text || !text.trim()) {
+                    console.warn(`[Gemini API] Model ${modelName} returned empty text; rotating to next model.`);
+                    continue;
+                }
                 console.log(`[Gemini API] Model ${modelName} succeeded!`);
-                return result.response.text();
+                return text;
             } catch (err: any) {
                 const is404 = err?.status === 404 || (err?.message && (err.message.includes("404") || err.message.includes("not found") || err.message.includes("no longer available")));
                 const is429OrQuota =
@@ -288,7 +290,8 @@ export async function generateWithFallback(
                 }
 
                 if (isTimeoutOrAbort) {
-                    quotaExhaustedModels.set(`${key}:${modelName}`, Date.now());
+                    // Use a shorter 5s cooldown for a single slow request (stored as now - 10s against 15s check)
+                    quotaExhaustedModels.set(`${key}:${modelName}`, Date.now() - 10 * 1000);
                     console.warn(`[Gemini API] Timeout on key (...${key.slice(-6)}) model ${modelName}. Rotating to fast fallback model.`);
                     continue;
                 }

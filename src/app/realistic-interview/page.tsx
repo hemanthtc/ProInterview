@@ -22,6 +22,13 @@ import ReportIssueModal from "../../components/interview/ReportIssueModal";
 import { captureInterviewRoomScreenshot, preloadScreenCapture } from "../../utils/interviewScreenCapture";
 import { RealisticHumanRenderer } from "@/components/Avatar/RealisticHumanRenderer";
 import { useAvatarSpeech } from "@/hooks/useAvatarSpeech";
+import { SpeechRecognitionController, type SpeechRecognitionLike } from "../../utils/speechRecognitionController";
+import {
+    buildTavusEndPayload,
+    buildTavusInterruptMessage,
+    hasRemoteTavusReplica,
+    sendTavusEchoWithWait,
+} from "../../utils/tavusController";
 
 export default function RealisticInterviewRoom() {
     const router = useRouter();
@@ -69,6 +76,12 @@ export default function RealisticInterviewRoom() {
     const [avatarVideoUrl, setAvatarVideoUrl] = useState<string | null>(null);
     const [isAvatarGenerating, setIsAvatarGenerating] = useState(false);
     const [isDidAvailable, setIsDidAvailable] = useState<boolean | null>(null);
+    const [isTavusMuted, setIsTavusMuted] = useState(false);
+    const isSpeakingRef = useRef(false);
+    useEffect(() => {
+        isSpeakingRef.current = isSpeaking;
+    }, [isSpeaking]);
+    const tavusInitPromiseRef = useRef<Promise<void> | null>(null);
     const [avatarType, setAvatarType] = useState<"tavus" | "svg">(() => {
         const saved = getStorageItem("tavusSelectedAvatarType");
         return saved === "tavus" ? "tavus" : "svg";
@@ -83,18 +96,20 @@ export default function RealisticInterviewRoom() {
         onStart: () => setIsSpeaking(true),
         onEnd: () => setIsSpeaking(false),
     });
+    const setAvatarState = avatarSpeech.setState;
+    const stopAvatarSpeech = avatarSpeech.stop;
 
     // Synchronize 3D avatar facial state with interview conversation activity
     useEffect(() => {
         if (avatarSpeech.isSpeaking) return;
         if (isLoading) {
-            avatarSpeech.setState("thinking");
+            setAvatarState("thinking");
         } else if (isListening) {
-            avatarSpeech.setState("listening");
+            setAvatarState("listening");
         } else {
-            avatarSpeech.setState("idle");
+            setAvatarState("idle");
         }
-    }, [isLoading, isListening, avatarSpeech.isSpeaking, avatarSpeech]);
+    }, [isLoading, isListening, avatarSpeech.isSpeaking, setAvatarState]);
 
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const recordedChunksRef = useRef<Blob[]>([]);
@@ -137,11 +152,13 @@ export default function RealisticInterviewRoom() {
             tavusTalkAbortControllerRef.current.abort();
             tavusTalkAbortControllerRef.current = null;
         }
+        tavusInitPromiseRef.current = null;
         if (conversationIdRef.current) {
             fetch("/api/tavus-stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "end", conversationId: conversationIdRef.current })
+                keepalive: true,
+                body: JSON.stringify(buildTavusEndPayload(conversationIdRef.current))
             }).catch(() => {});
         }
         const existingCall = dailyCallRef.current || (typeof window !== "undefined" && (window as any).DailyIframe?.getCallInstance());
@@ -152,9 +169,20 @@ export default function RealisticInterviewRoom() {
         conversationIdRef.current = null;
         conversationUrlRef.current = null;
         remoteStreamRef.current = null;
+        setIsTavusMuted(false);
         setAvatarVideoUrl(null);
         setIsAvatarGenerating(false);
     };
+
+    const unmuteTavusVideo = useCallback(() => {
+        avatarVideoElementsRef.current.forEach((el) => {
+            if (el) {
+                el.muted = false;
+                el.play().catch(() => {});
+            }
+        });
+        setIsTavusMuted(false);
+    }, []);
 
     const handleSwitchAvatarType = (type: "tavus" | "svg") => {
         if (type === avatarType) return;
@@ -264,9 +292,20 @@ export default function RealisticInterviewRoom() {
     const noFaceFramesRef = useRef(0);
     const NO_FACE_THRESHOLD = 5; // consecutive frames with no face before warning
 
-    // Web Speech API
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const recognitionRef = useRef<any>(null);
+    // Web Speech API lifecycle controller
+    const recognitionControllerRef = useRef<SpeechRecognitionController | null>(null);
+    const micNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const showMicNotice = useCallback((message: string) => {
+        setIssueNotice(message);
+        if (micNoticeTimerRef.current) {
+            clearTimeout(micNoticeTimerRef.current);
+        }
+        micNoticeTimerRef.current = setTimeout(() => {
+            micNoticeTimerRef.current = null;
+            setIssueNotice((prev) => (prev === message ? "" : prev));
+        }, 7000);
+    }, []);
 
     // ---- Suspicious Activity Detection ----
     const addWarning = useCallback((reason: string) => {
@@ -397,17 +436,18 @@ export default function RealisticInterviewRoom() {
             }
         }
 
-        if (recognitionRef.current) {
-            try {
-                recognitionRef.current.stop();
-            } catch {
-                // Ignore cleanup errors from speech recognition.
-            }
+        if (recognitionControllerRef.current) {
+            recognitionControllerRef.current.destroy();
+            recognitionControllerRef.current = null;
+        }
+        if (micNoticeTimerRef.current) {
+            clearTimeout(micNoticeTimerRef.current);
+            micNoticeTimerRef.current = null;
         }
 
         stopCamera();
         stopSpeechInterviewText();
-        avatarSpeech.stop();
+        stopAvatarSpeech();
 
         if (avatarVideoRef.current) {
             avatarVideoRef.current.pause();
@@ -423,7 +463,7 @@ export default function RealisticInterviewRoom() {
         setVideoActive(false);
         setIsListening(false);
         setIsAvatarGenerating(false);
-    }, [stopFaceDetection, stopCamera]);
+    }, [stopFaceDetection, stopCamera, stopAvatarSpeech]);
 
     useEffect(() => {
         if (isCallEnded || terminatedForCheating) {
@@ -536,28 +576,30 @@ export default function RealisticInterviewRoom() {
         };
         startCamera();
 
-        // Speech recognition setup
-        if (typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-            recognitionRef.current = new SpeechRecognition();
-            // Changed to continuous so the mic doesn't automatically cut off when they pause
-            recognitionRef.current.continuous = true;
-            recognitionRef.current.interimResults = false;
-            recognitionRef.current.lang = getStorageItem("voiceLanguage") || "en-IN";
-
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            recognitionRef.current.onresult = (event: any) => {
-                let latestTranscript = "";
-                for (let i = event.resultIndex; i < event.results.length; ++i) {
-                   latestTranscript += event.results[i][0].transcript;
-                }
-                if (latestTranscript.trim()) {
+        // Initialize reliable SpeechRecognitionController (supports unexpected-end restart,
+        // duplicate start/stop protection, transcript preservation, and clear error notices)
+        recognitionControllerRef.current = new SpeechRecognitionController({
+            createRecognition: () => {
+                if (typeof window === "undefined") return null;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const win = window as any;
+                const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+                if (!SpeechRecognitionCtor) return null;
+                return new SpeechRecognitionCtor() as SpeechRecognitionLike;
+            },
+            getLanguage: () => getStorageItem("voiceLanguage") || "en-IN",
+            getBaseText: () => userInputRef.current,
+            onListeningChange: (listening) => {
+                isListeningRef.current = listening;
+                setIsListening(listening);
+            },
+            onTranscript: (fullText, _finalText, newFinalSegment) => {
+                if (newFinalSegment) {
                     const now = Date.now();
                     const silenceMs = Math.max(0, now - (lastSpeechAtRef.current || now));
-                    const started = speechStartedAtRef.current ?? now - Math.max(latestTranscript.trim().split(/\s+/).length * 350, 800);
+                    const started = speechStartedAtRef.current ?? now - Math.max(newFinalSegment.split(/\s+/).length * 350, 800);
                     const durationMs = Math.max(now - started, 500);
-                    const snap = analyzeUtterance({ text: latestTranscript.trim(), durationMs, silenceMs });
+                    const snap = analyzeUtterance({ text: newFinalSegment, durationMs, silenceMs });
                     setVoiceCoach((prev) => {
                         const merged = mergeCoachStats(prev, snap);
                         voiceCoachRef.current = merged;
@@ -565,24 +607,15 @@ export default function RealisticInterviewRoom() {
                     });
                     lastSpeechAtRef.current = now;
                     speechStartedAtRef.current = now;
-                    userInputRef.current = latestTranscript.trim();
-                    setUserInput(latestTranscript.trim());
                 }
-            };
-            recognitionRef.current.onerror = (event: any) => {
-                const err = event?.error;
-                if (err === "no-speech" || err === "aborted") {
-                    return;
-                }
-                if (err === "not-allowed" || err === "audio-capture") {
-                    setIsListening(false);
-                    isListeningRef.current = false;
-                }
-            };
-            recognitionRef.current.onend = () => {
-                setIsListening(false);
-            };
-        }
+                userInputRef.current = fullText;
+                setUserInput(fullText);
+            },
+            onErrorNotice: (message) => {
+                showMicNotice(message);
+            },
+            isInterviewEnded: () => isCallEndedRef.current,
+        });
 
         // Check for resume flagged by setup page
         const resumeFlag = getStorageItem("resumeFromPaused") === "true";
@@ -622,6 +655,15 @@ export default function RealisticInterviewRoom() {
         return () => {
             isMounted = false;
             isCallEndedRef.current = true;
+            if (recognitionControllerRef.current) {
+                recognitionControllerRef.current.destroy();
+                recognitionControllerRef.current = null;
+            }
+            if (micNoticeTimerRef.current) {
+                clearTimeout(micNoticeTimerRef.current);
+                micNoticeTimerRef.current = null;
+            }
+            stopAvatarSpeech();
             stopSpeechInterviewText();
             stopCamera();
             stopFaceDetection();
@@ -659,11 +701,15 @@ export default function RealisticInterviewRoom() {
     ] as const;
 
     const initializeTavusStream = useCallback(async (customReplicaId?: string) => {
+        if (tavusInitPromiseRef.current) {
+            return tavusInitPromiseRef.current;
+        }
         if (isTavusInitializingRef.current || conversationIdRef.current) {
             console.log("Tavus stream initialization already in progress or session active.");
             return;
         }
         isTavusInitializingRef.current = true;
+        const initTask = (async () => {
         try {
             // Determine replica to use (user selected or dynamic session rotation)
             let replicaToUse = customReplicaId || getStorageItem("tavusSelectedReplicaId");
@@ -776,10 +822,13 @@ export default function RealisticInterviewRoom() {
                     if (videoEl && videoEl.srcObject !== stream) {
                         videoEl.srcObject = stream;
                         videoEl.muted = false;
-                        videoEl.play().catch((e) => {
+                        videoEl.play().then(() => {
+                            setIsTavusMuted(false);
+                        }).catch((e) => {
                             if (e?.name === "AbortError") return;
                             console.warn("Unmuted play blocked by browser policy, attempting muted play:", e);
                             videoEl.muted = true;
+                            setIsTavusMuted(true);
                             videoEl.play().catch(() => {});
                         });
                     }
@@ -817,13 +866,15 @@ export default function RealisticInterviewRoom() {
             });
 
             await call.join({ url: conversationUrl });
-            console.log("Tavus WebRTC Stream initialized successfully.");
-            setIsDidAvailable(true);
+            console.log("Tavus WebRTC Stream joined room; waiting for remote replica tracks.");
 
-            // Check existing participants right after joining
+            // Only mark Tavus available once a real non-local replica participant joins with media
             const participants = call.participants();
             if (participants) {
                 Object.values(participants).forEach((p: any) => attachTracks(p));
+            }
+            if (!hasRemoteTavusReplica(participants, true)) {
+                setIsDidAvailable(false);
             }
         } catch (err: any) {
             console.warn("Tavus WebRTC stream initialization unavailable:", err?.message || err);
@@ -839,29 +890,39 @@ export default function RealisticInterviewRoom() {
             setTimeout(() => setAvatarError(null), 8000);
         } finally {
             isTavusInitializingRef.current = false;
+            tavusInitPromiseRef.current = null;
         }
-    }, [avatarType]);
+        })();
+        tavusInitPromiseRef.current = initTask;
+        return initTask;
+    }, []);
 
     const setAvatarVideoRef = useCallback((el: HTMLVideoElement | null) => {
-        if (el) {
-            avatarVideoElementsRef.current.add(el);
-            (avatarVideoRef as any).current = el;
-            if (remoteStreamRef.current) {
-                console.log("Attaching remote stream to video element via callback ref");
-                el.srcObject = remoteStreamRef.current;
-                el.muted = false;
-                el.play().catch((e) => {
-                    if (e?.name === "AbortError") return;
-                    console.warn("Webrtc video play with sound blocked, trying muted:", e);
-                    el.muted = true;
-                    el.play().catch(() => {});
-                });
-            } else if (avatarVideoUrl) {
-                console.log("Loading video URL via callback ref:", avatarVideoUrl);
-                el.src = avatarVideoUrl;
+        if (!el) return;
+        avatarVideoElementsRef.current.add(el);
+        (avatarVideoRef as any).current = el;
+        if (remoteStreamRef.current) {
+            console.log("Attaching remote stream to video element via callback ref");
+            el.srcObject = remoteStreamRef.current;
+            el.muted = false;
+            el.play().then(() => {
+                setIsTavusMuted(false);
+            }).catch((e) => {
+                if (e?.name === "AbortError") return;
+                console.warn("Webrtc video play with sound blocked, trying muted:", e);
+                el.muted = true;
+                setIsTavusMuted(true);
                 el.play().catch(() => {});
-            }
+            });
+        } else if (avatarVideoUrl) {
+            console.log("Loading video URL via callback ref:", avatarVideoUrl);
+            el.src = avatarVideoUrl;
+            el.play().catch(() => {});
         }
+        // React 19 callback ref cleanup removes detached video elements on layout switch/unmount
+        return () => {
+            avatarVideoElementsRef.current.delete(el);
+        };
     }, [avatarVideoUrl]);
 
     // Effect to attach/re-attach remote stream to all video elements on layout switches
@@ -907,64 +968,44 @@ export default function RealisticInterviewRoom() {
         setIsAvatarGenerating(true);
 
         try {
-            // Cancel local browser speech synthesis immediately so native avatar voice is heard
+            // Stop local voice engines immediately so Tavus never overlaps with 3D avatar or browser speech
             if (typeof window !== "undefined" && window.speechSynthesis) {
                 window.speechSynthesis.cancel();
             }
+            stopAvatarSpeech();
 
-            // If Tavus is not selected or not connected, immediately speak via 3D realistic avatar (0ms delay)
-            const isTavusReady = avatarType === "tavus" && !!dailyCallRef.current && !!conversationIdRef.current;
-            if (!isTavusReady) {
+            // Wait briefly if initial Tavus WebRTC connection is still starting (avoids first-question race condition)
+            if (avatarType === "tavus" && tavusInitPromiseRef.current) {
+                await Promise.race([
+                    tavusInitPromiseRef.current,
+                    new Promise<void>((r) => setTimeout(r, 4000)),
+                ]);
+            }
+
+            if (isCallEndedRef.current || terminatedForCheating) return;
+
+            const isTavusActive = avatarType === "tavus" && !!dailyCallRef.current && !!conversationIdRef.current;
+            if (!isTavusActive) {
                 void avatarSpeech.speak(text);
                 return;
             }
 
-            // If Tavus is active, quickly verify room connection (max 1.2s instead of 15s)
-            let attempts = 0;
-            while (attempts < 6) {
-                if (isCallEndedRef.current || terminatedForCheating) return;
-                const currentCall = dailyCallRef.current;
-                const participants = currentCall?.participants?.();
-                const hasRemote = participants && Object.values(participants).some((p: any) => !p.local);
-                if (currentCall && currentCall.meetingState?.() === "joined-meeting" && (hasRemote || isDidAvailable)) {
-                    break;
-                }
-                await new Promise(r => setTimeout(r, 200));
-                attempts++;
-            }
+            const echoResult = await sendTavusEchoWithWait({
+                getCall: () => dailyCallRef.current,
+                getConversationId: () => conversationIdRef.current,
+                text: cleanText,
+                shouldAbort: () => isCallEndedRef.current || terminatedForCheating,
+                interruptPrevious: isSpeakingRef.current,
+                maxWaitMs: 4500,
+                pollIntervalMs: 150,
+                maxSendRetries: 4,
+                retryDelayMs: 250,
+            });
 
-            const call = dailyCallRef.current;
-            const convId = conversationIdRef.current;
-
-            if (call && call.meetingState?.() === "joined-meeting" && convId) {
-                console.log("Attempting to send conversation.echo to Tavus via Daily CallObject:", cleanText);
-                let messageDelivered = false;
-
-                // Quick retry loop for WebRTC data channel
-                for (let retry = 0; retry < 4; retry++) {
-                    if (isCallEndedRef.current || terminatedForCheating) break;
-                    try {
-                        call.sendAppMessage({
-                            message_type: "conversation",
-                            event_type: "conversation.echo",
-                            conversation_id: convId,
-                            properties: {
-                                text: cleanText
-                            }
-                        }, "*");
-                        console.log(`Tavus conversation.echo dispatched successfully on attempt ${retry + 1}.`);
-                        messageDelivered = true;
-                        break;
-                    } catch (sendErr: any) {
-                        await new Promise(r => setTimeout(r, 250));
-                    }
-                }
-
-                if (!messageDelivered && !isCallEndedRef.current && !terminatedForCheating) {
-                    console.warn("Tavus data channel handshake timed out. Falling back to 3D avatar & neural speech.");
-                    void avatarSpeech.speak(text);
-                }
-            } else {
+            if (echoResult.delivered) {
+                console.log("Tavus conversation.echo dispatched successfully.");
+            } else if (echoResult.reason !== "aborted" && !isCallEndedRef.current && !terminatedForCheating) {
+                console.warn(`Tavus echo not delivered (${echoResult.reason}). Falling back to 3D avatar & neural speech.`);
                 void avatarSpeech.speak(text);
             }
         } catch (err) {
@@ -1159,10 +1200,8 @@ export default function RealisticInterviewRoom() {
         const newHistory = [...messagesRef.current, { role: "user" as const, content: textToSend.trim(), attachment }];
         setMessages(newHistory);
         setUserInput("");
-        setIsListening(false);
-        if (recognitionRef.current) {
-            try { recognitionRef.current.stop(); } catch { }
-        }
+        userInputRef.current = "";
+        recognitionControllerRef.current?.stop({ resetBuffer: true });
 
         // Automatic interface issue verification & background diagnostic capture
         const issueCheck = detectInterfaceIssue(textToSend, interactionMode);
@@ -1218,49 +1257,32 @@ export default function RealisticInterviewRoom() {
         await triggerAiResponse(resumeTextRef.current, messagesRef.current, promptText, undefined, attachment);
     };
 
-    // Update recognition callbacks every render for fresh refs
-    useEffect(() => {
-        if (recognitionRef.current) {
-            recognitionRef.current.onerror = (event: any) => {
-                const err = event?.error;
-                if (err === "no-speech" || err === "aborted") return;
-                if (err === "not-allowed" || err === "audio-capture") {
-                    setIsListening(false);
-                    isListeningRef.current = false;
-                    return;
-                }
-                console.warn("Speech recognition notice:", err);
-            };
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            recognitionRef.current.onresult = (event: any) => {
-                let latestTranscript = "";
-                for (let i = event.resultIndex; i < event.results.length; ++i) {
-                   latestTranscript += event.results[i][0].transcript;
-                }
-                if (latestTranscript.trim()) {
-                    const now = Date.now();
-                    const silenceMs = Math.max(0, now - (lastSpeechAtRef.current || now));
-                    const started = speechStartedAtRef.current ?? now - Math.max(latestTranscript.trim().split(/\s+/).length * 350, 800);
-                    const durationMs = Math.max(now - started, 500);
-                    const snap = analyzeUtterance({ text: latestTranscript.trim(), durationMs, silenceMs });
-                    setVoiceCoach((prev) => {
-                        const merged = mergeCoachStats(prev, snap);
-                        voiceCoachRef.current = merged;
-                        return merged;
-                    });
-                    lastSpeechAtRef.current = now;
-                    speechStartedAtRef.current = now;
-                }
-                setUserInput(prev => prev + latestTranscript + " ");
-            };
-            recognitionRef.current.onend = () => {
-                setIsListening(false);
-                // Automatic send is removed here so the user has to click "Send" manually
-            };
+    // Unified microphone toggle shared by all mic controls in the interview UI
+    const toggleMicrophone = useCallback(() => {
+        if (isCallEndedRef.current) return;
+        const controller = recognitionControllerRef.current;
+        if (!controller) {
+            showMicNotice("Voice input is not supported in this browser. Please use Chrome or Edge, or type your answer.");
+            return;
         }
-    });
-
-    // Toggle Mic function removed because we replaced it with manual toggle button inside text input!
+        if (controller.isListening()) {
+            controller.stop();
+        } else {
+            if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                try { window.speechSynthesis.cancel(); } catch {}
+            }
+            stopSpeechInterviewText();
+            stopAvatarSpeech();
+            if (dailyCallRef.current && conversationIdRef.current) {
+                try {
+                    dailyCallRef.current.sendAppMessage(buildTavusInterruptMessage(conversationIdRef.current), "*");
+                } catch {}
+            }
+            setIsSpeaking(false);
+            speechStartedAtRef.current = Date.now();
+            controller.start();
+        }
+    }, [showMicNotice, stopAvatarSpeech]);
 
 
     const runCode = async () => {
@@ -2154,6 +2176,16 @@ export default function RealisticInterviewRoom() {
                                                     onPlay={() => setIsSpeaking(true)}
                                                     onEnded={() => setIsSpeaking(false)}
                                                 />
+                                                {isDidAvailable && isTavusMuted && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={unmuteTavusVideo}
+                                                        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/90 hover:bg-amber-400 text-black text-xs font-semibold shadow-lg cursor-pointer"
+                                                    >
+                                                        <Volume2 className="w-3.5 h-3.5" />
+                                                        Unmute Presenter
+                                                    </button>
+                                                )}
 
 
                                                 {/* Ultra-realistic presenter photo with speaking indicators */}
@@ -2454,18 +2486,10 @@ export default function RealisticInterviewRoom() {
                                         className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-indigo-500 text-white"
                                     />
                                     <button
-                                        onClick={() => {
-                                            if (isListening) {
-                                                recognitionRef.current?.stop();
-                                                setIsListening(false);
-                                            } else {
-                                                window.speechSynthesis.cancel();
-                                                setIsSpeaking(false);
-                                                speechStartedAtRef.current = Date.now();
-                                                recognitionRef.current?.start();
-                                                setIsListening(true);
-                                            }
-                                        }}
+                                        type="button"
+                                        onClick={toggleMicrophone}
+                                        title={isListening ? "Listening... click to stop" : "Speak to AI"}
+                                        aria-label={isListening ? "Stop microphone" : "Start microphone"}
                                         className={`p-2 rounded-xl shrink-0 transition-colors ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
                                     >
                                         <Mic className={`w-4 h-4 ${isListening ? "text-black" : "text-white"}`} />
@@ -2572,18 +2596,10 @@ export default function RealisticInterviewRoom() {
                                             className="flex-grow min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs sm:text-sm focus:outline-none focus:border-indigo-500 text-white"
                                         />
                                         <button
-                                            onClick={() => {
-                                                if (isListening) {
-                                                    recognitionRef.current?.stop();
-                                                    setIsListening(false);
-                                                } else {
-                                                    window.speechSynthesis.cancel();
-                                                    setIsSpeaking(false);
-                                                    speechStartedAtRef.current = Date.now();
-                                                    recognitionRef.current?.start();
-                                                    setIsListening(true);
-                                                }
-                                            }}
+                                            type="button"
+                                            onClick={toggleMicrophone}
+                                            title={isListening ? "Listening... click to stop" : "Speak to AI"}
+                                            aria-label={isListening ? "Stop microphone" : "Start microphone"}
                                             className={`p-2 rounded-xl shrink-0 transition-colors ${isListening ? "bg-green-500 hover:bg-green-600 shadow-lg shadow-green-500/30 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
                                         >
                                             <Mic className={`w-3.5 h-3.5 ${isListening ? "text-black" : "text-white"}`} />
@@ -2718,18 +2734,8 @@ export default function RealisticInterviewRoom() {
                                         />
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                if (isListening) {
-                                                    recognitionRef.current?.stop();
-                                                    setIsListening(false);
-                                                } else {
-                                                    window.speechSynthesis?.cancel();
-                                                    setIsSpeaking(false);
-                                                    speechStartedAtRef.current = Date.now();
-                                                    recognitionRef.current?.start();
-                                                    setIsListening(true);
-                                                }
-                                            }}
+                                            onClick={toggleMicrophone}
+                                            aria-label={isListening ? "Stop microphone" : "Start microphone"}
                                             className={`p-1 rounded-md transition-all cursor-pointer ${
                                                 isListening ? "bg-green-500 text-black animate-pulse shadow-md shadow-green-500/40" : "text-white/60 hover:text-white hover:bg-white/10"
                                             }`}

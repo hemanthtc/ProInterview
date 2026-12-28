@@ -75,21 +75,6 @@ const nextConfig: NextConfig = {
                 source: "/(.*)",
                 headers: securityHeaders,
             },
-            {
-                // Enable SharedArrayBuffer (multi-threaded Piper WASM) only on /interview
-                // so Google OAuth popups (/login), Razorpay, and Daily.co/Tavus iframes stay unaffected.
-                source: "/interview",
-                headers: [
-                    {
-                        key: "Cross-Origin-Opener-Policy",
-                        value: "same-origin",
-                    },
-                    {
-                        key: "Cross-Origin-Embedder-Policy",
-                        value: "credentialless",
-                    },
-                ],
-            },
         ];
     },
 };
