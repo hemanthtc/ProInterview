@@ -8,7 +8,7 @@ interface ReportIssueModalProps {
     onClose: () => void;
     theme?: "dark" | "light" | "eyeprotect";
     getScreenshot?: () => Promise<string | null> | string | null;
-    diagnostics?: Record<string, any>;
+    diagnostics?: Record<string, unknown>;
     onSuccess?: (ticketId: string) => void;
 }
 
@@ -28,17 +28,27 @@ export default function ReportIssueModal({
     const [isCapturingPreview, setIsCapturingPreview] = useState(false);
 
     React.useEffect(() => {
-        if (isOpen && getScreenshot) {
-            setIsCapturingPreview(true);
-            Promise.resolve(getScreenshot())
-                .then((img) => {
-                    if (img) setPreviewScreenshot(img);
-                })
-                .catch(() => {})
-                .finally(() => setIsCapturingPreview(false));
-        } else if (!isOpen) {
-            setPreviewScreenshot(null);
-        }
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (cancelled) return;
+            if (isOpen && getScreenshot) {
+                setIsCapturingPreview(true);
+                Promise.resolve(getScreenshot())
+                    .then((img) => {
+                        if (!cancelled && img) setPreviewScreenshot(img);
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        if (!cancelled) setIsCapturingPreview(false);
+                    });
+            } else if (!isOpen) {
+                setPreviewScreenshot(null);
+                setIsCapturingPreview(false);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [isOpen, getScreenshot]);
 
     if (!isOpen) return null;
@@ -81,9 +91,10 @@ export default function ReportIssueModal({
             } else {
                 throw new Error(data.error || "Failed to submit");
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error submitting manual issue report:", err);
-            alert("Could not submit issue report: " + (err.message || "Network error"));
+            const message = err instanceof Error ? err.message : "Network error";
+            alert("Could not submit issue report: " + message);
         } finally {
             setIsSubmitting(false);
         }

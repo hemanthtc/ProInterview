@@ -28,7 +28,16 @@ export default function HomeTodoWidget({
 }: HomeTodoWidgetProps) {
     const effectiveIsLoggedIn = isLoggedIn || isUserLoggedIn();
     const [todos, setTodos] = useState<TodoItem[]>([]);
-    const [todayFormatted, setTodayFormatted] = useState("");
+    const todayFormatted = useSyncExternalStore(
+        () => () => {},
+        () =>
+            new Date().toLocaleDateString(undefined, {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+            }),
+        () => ""
+    );
     const [newTitle, setNewTitle] = useState("");
     const [selectedPriority, setSelectedPriority] = useState<TodoPriority>("high");
     const [completingIds, setCompletingIds] = useState<Set<string>>(new Set());
@@ -48,23 +57,21 @@ export default function HomeTodoWidget({
     }, [effectiveIsLoggedIn]);
 
     useEffect(() => {
-        setTodos(getLocalTodos());
-        setTodayFormatted(
-            new Date().toLocaleDateString(undefined, {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-            })
-        );
-        loadData();
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (cancelled) return;
+            setTodos(getLocalTodos());
+            void loadData();
+        });
 
         const handleStorageChange = () => {
-            loadData();
+            void loadData();
         };
 
         window.addEventListener("todo-storage-change", handleStorageChange);
         window.addEventListener("storage", handleStorageChange);
         return () => {
+            cancelled = true;
             window.removeEventListener("todo-storage-change", handleStorageChange);
             window.removeEventListener("storage", handleStorageChange);
         };

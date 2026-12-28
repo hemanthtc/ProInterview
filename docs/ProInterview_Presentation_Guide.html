@@ -1,0 +1,1275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ProInterview — Technical Presentation &amp; Architecture Guide</title>
+<style>
+  @page {
+    size: A4;
+    margin: 9mm 11mm 11mm 11mm;
+    @bottom-left {
+      content: "ProInterview — Technical Presentation & Architecture Guide";
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 7.5pt;
+      color: #64748b;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 7.5pt;
+      color: #64748b;
+    }
+  }
+  @page :first {
+    margin: 0;
+    @bottom-left { content: none; }
+    @bottom-right { content: none; }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: "Segoe UI", "Inter", Arial, sans-serif;
+    font-size: 8.2pt;
+    line-height: 1.36;
+    color: #1e293b;
+    background: #ffffff;
+  }
+
+  /* Cover Page */
+  .cover {
+    width: 210mm;
+    height: 297mm;
+    background: linear-gradient(145deg, #0b1024 0%, #161d42 52%, #24194d 100%);
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 28mm 22mm 22mm 22mm;
+    page-break-after: always;
+    position: relative;
+    overflow: hidden;
+  }
+  .cover-accent {
+    position: absolute;
+    width: 340px;
+    height: 340px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(99,102,241,0.32) 0%, rgba(99,102,241,0) 70%);
+    top: -90px;
+    right: -70px;
+  }
+  .cover-accent-2 {
+    position: absolute;
+    width: 280px;
+    height: 280px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(168,85,247,0.28) 0%, rgba(168,85,247,0) 70%);
+    bottom: 60px;
+    left: -80px;
+  }
+  .cover-badge {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(99,102,241,0.22);
+    border: 1px solid rgba(129,140,248,0.45);
+    color: #c7d2fe;
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 18px;
+  }
+  .cover h1 {
+    font-size: 34pt;
+    line-height: 1.1;
+    margin: 0 0 14px 0;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+  }
+  .cover h1 span {
+    color: #a5b4fc;
+  }
+  .cover-sub {
+    font-size: 12.5pt;
+    line-height: 1.55;
+    color: #cbd5e1;
+    max-width: 155mm;
+    margin: 0 0 28px 0;
+  }
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin: 18px 0 24px 0;
+  }
+  .metric-box {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 10px;
+    padding: 12px 10px;
+    text-align: center;
+  }
+  .metric-num {
+    font-size: 18pt;
+    font-weight: 800;
+    color: #a5b4fc;
+    line-height: 1.1;
+  }
+  .metric-lbl {
+    font-size: 7.2pt;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #cbd5e1;
+    margin-top: 4px;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 12px;
+  }
+  .pill {
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.16);
+    font-size: 8pt;
+    color: #e2e8f0;
+    font-weight: 600;
+  }
+  .cover-footer {
+    border-top: 1px solid rgba(255,255,255,0.18);
+    padding-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5pt;
+    color: #cbd5e1;
+  }
+
+  /* Headings & Sections */
+  h2.section-title {
+    font-size: 15pt;
+    color: #0f172a;
+    margin: 0 0 8px 0;
+    padding: 0 0 6px 0;
+    border-bottom: 2.5px solid #4f46e5;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    page-break-after: avoid;
+  }
+  .sec-num {
+    display: inline-block;
+    background: #4f46e5;
+    color: #ffffff;
+    font-size: 9.5pt;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 5px;
+    letter-spacing: 0.02em;
+  }
+  h3 {
+    font-size: 9.8pt;
+    color: #312e81;
+    margin: 7px 0 3px 0;
+    page-break-after: avoid;
+  }
+  h4 {
+    font-size: 9.5pt;
+    color: #0f172a;
+    margin: 9px 0 3px 0;
+    page-break-after: avoid;
+  }
+  p { margin: 4px 0 7px 0; }
+  ul, ol { margin: 4px 0 8px 0; padding-left: 18px; }
+  li { margin-bottom: 2.5px; }
+
+  .page-break { page-break-before: always; }
+  .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+
+  /* Cards & Callouts */
+  .card {
+    border: 1px solid #e2e8f0;
+    border-left: 3.5px solid #4f46e5;
+    border-radius: 6px;
+    padding: 6.5px 10px;
+    margin: 5px 0;
+    background: #f8fafc;
+    break-inside: avoid;
+  }
+  .card.teal { border-left-color: #0d9488; background: #f0fdfa; }
+  .card.amber { border-left-color: #d97706; background: #fffbeb; }
+  .card.purple { border-left-color: #7c3aed; background: #f5f3ff; }
+  .card.slate { border-left-color: #475569; background: #f8fafc; }
+
+  .card-title {
+    font-weight: 800;
+    color: #0f172a;
+    font-size: 9.4pt;
+    margin-bottom: 3px;
+  }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 6px 0;
+  }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 4px 0 6px 0;
+    font-size: 7.45pt;
+    line-height: 1.28;
+  }
+  th {
+    background: #1e293b;
+    color: #f8fafc;
+    text-align: left;
+    padding: 3.5px 5px;
+    font-weight: 700;
+    border: 1px solid #1e293b;
+  }
+  td {
+    padding: 3px 5px;
+    border: 1px solid #cbd5e1;
+    vertical-align: top;
+  }
+  .viva-tbl td, .viva-tbl th { padding: 2px 4.5px; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+
+  /* Code */
+  code {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 8pt;
+    background: #eef2ff;
+    color: #3730a3;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 7.7pt;
+    line-height: 1.42;
+    overflow-x: hidden;
+    white-space: pre-wrap;
+    break-inside: avoid;
+    margin: 5px 0 9px 0;
+  }
+
+  /* Diagrams */
+  .diagram-box {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 8px 10px 6px 10px;
+    margin: 8px 0 11px 0;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .diagram-caption {
+    font-size: 8pt;
+    font-weight: 700;
+    color: #475569;
+    text-align: center;
+    margin-top: 5px;
+  }
+  svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  /* TOC */
+  .toc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px 18px;
+    margin-top: 8px;
+  }
+  .toc-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3.2px 7px;
+    border-bottom: 1px dashed #cbd5e1;
+    font-size: 8pt;
+  }
+  .toc-item span { white-space: nowrap; color: #64748b; }
+  .toc-item strong { color: #312e81; }
+  .tag {
+    display: inline-block;
+    font-size: 7pt;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #e0e7ff;
+    color: #3730a3;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .tag.green { background: #dcfce7; color: #166534; }
+  .tag.amber { background: #fef3c7; color: #92400e; }
+  .tag.purple { background: #f3e8ff; color: #6b21a8; }
+</style>
+</head>
+<body>
+
+<!-- ==================== COVER PAGE ==================== -->
+<div class="cover">
+  <div class="cover-accent"></div>
+  <div class="cover-accent-2"></div>
+
+  <div>
+    <div class="cover-badge">Academic &amp; Technical Presentation Guide</div>
+    <h1><span>ProInterview</span><br>Architecture, Modules &amp;<br>Engineering Justification</h1>
+    <p class="cover-sub">
+      A comprehensive lecturer-ready handbook covering every presentation topic, detailed system &amp; data architectures,
+      technology justification for every major library and module (including FastAPI, custom Piper TTS + ONNX/WASM Worker,
+      Gemini, MongoDB, Three.js, and AWS Amplify), real engineering optimizations, live demo script, and viva Q&amp;A.
+    </p>
+
+    <div class="metrics-grid">
+      <div class="metric-box">
+        <div class="metric-num">22</div>
+        <div class="metric-lbl">Feature Routes</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-num">101</div>
+        <div class="metric-lbl">API Endpoints</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-num">21</div>
+        <div class="metric-lbl">Mongo Models</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-num">61</div>
+        <div class="metric-lbl">Utility Modules</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-num">52</div>
+        <div class="metric-lbl">Test Suites (420)</div>
+      </div>
+    </div>
+
+    <div class="pill-row">
+      <span class="pill">Next.js 16 + Turbopack</span>
+      <span class="pill">React 19 + TypeScript</span>
+      <span class="pill">Tailwind CSS v4</span>
+      <span class="pill">MongoDB Atlas + Mongoose</span>
+      <span class="pill">Google Gemini (gemini-3-flash-preview)</span>
+      <span class="pill">Sarvam AI</span>
+      <span class="pill">Piper TTS + ONNX Runtime Web</span>
+      <span class="pill">WebAssembly + Web Worker</span>
+      <span class="pill">FastAPI + Uvicorn (Python 3.13)</span>
+      <span class="pill">Three.js WebGL (ARKit 52)</span>
+      <span class="pill">AWS S3 + Amplify</span>
+      <span class="pill">Razorpay + Nodemailer</span>
+    </div>
+  </div>
+
+  <div class="cover-footer">
+    <div><strong>Repository:</strong> github.com/hemanthtc/ProInterview (branch: <code>main</code>)</div>
+    <div><strong>Prepared for:</strong> Project Evaluation / Lecturer Presentation</div>
+  </div>
+</div>
+
+<!-- ==================== TABLE OF CONTENTS ==================== -->
+<h2 class="section-title"><span class="sec-num">TOC</span> Contents &amp; Recommended Presentation Flow</h2>
+<p>This handbook is structured so you can present sequentially in <strong>12–15 minutes</strong> (or pick a deep-dive subset for a 7-minute talk) while staying fully prepared for technical viva questions on every library, module, and architectural decision.</p>
+
+<div class="toc-grid">
+  <div class="toc-item"><strong>1. Problem Statement &amp; Product Vision</strong><span>Slide 1</span></div>
+  <div class="toc-item"><strong>2. Complete Feature Modules Overview</strong><span>Slide 2</span></div>
+  <div class="toc-item"><strong>3. High-Level System Architecture</strong><span>Diagram 1</span></div>
+  <div class="toc-item"><strong>4. AI Interview Engine &amp; Tag Interception</strong><span>Diagram 2</span></div>
+  <div class="toc-item"><strong>5. Custom Multi-Tier Voice &amp; Lip-Sync Engine</strong><span>Diagram 3</span></div>
+  <div class="toc-item"><strong>6. Why FastAPI, Uvicorn &amp; Own Piper TTS Engine</strong><span>Deep Dive</span></div>
+  <div class="toc-item"><strong>7. Complete Library &amp; Module Justification</strong><span>Catalog</span></div>
+  <div class="toc-item"><strong>8. Database &amp; Domain Schema Architecture</strong><span>Diagram 4</span></div>
+  <div class="toc-item"><strong>9. Multi-Tab &amp; Offline Sync Architecture</strong><span>Diagram 5</span></div>
+  <div class="toc-item"><strong>10. Security, Auth &amp; Defense-in-Depth</strong><span>Diagram 6</span></div>
+  <div class="toc-item"><strong>11. CI/CD &amp; Cloud Deployment Architecture</strong><span>Diagram 7</span></div>
+  <div class="toc-item"><strong>12. Real Engineering Bugs &amp; Optimizations</strong><span>Impact</span></div>
+  <div class="toc-item"><strong>13. How NLP, STT, TTS &amp; Lip-Sync Work</strong><span>Deep Dive</span></div>
+  <div class="toc-item"><strong>14. 4-Minute Live Demo Script</strong><span>Demo</span></div>
+  <div class="toc-item"><strong>15. Likely Lecturer Viva Q&amp;A (18 Questions)</strong><span>Q&amp;A</span></div>
+</div>
+
+<div class="card amber" style="margin-top:9px; padding:7px 10px;">
+  <div class="card-title">Presentation Tip — Version Accuracy Note</div>
+  Older notes in <code>ARCHITECTURE.md</code> reference <code>gemini-2.5-flash</code>; the live <code>/api/interviewer</code> route currently invokes <strong><code>gemini-3-flash-preview</code></strong> (with model fallback handling inside <code>src/utils/gemini.ts</code>). Use <code>gemini-3-flash-preview</code> during your talk for accuracy.
+</div>
+
+<!-- ==================== TOPIC 1 & 2 ==================== -->
+<h2 class="section-title" style="margin-top:11px;"><span class="sec-num">01</span> Problem Statement, Goals &amp; Product Vision</h2>
+<p>Traditional interview preparation is fragmented, expensive, and lacks realistic interactive feedback. Candidates typically read static lists of questions, memorize scripts, or pay heavily for mock interviews with human coaches — without measurable evaluation of their communication pace, technical depth, resume alignment, or architecture diagramming skills.</p>
+
+<div class="two-col">
+  <div class="card">
+    <div class="card-title">Core Problems Addressed</div>
+    <ul>
+      <li><strong>No personalized grilling:</strong> Generic question banks ignore the candidate's actual resume, GitHub, and projects.</li>
+      <li><strong>Passive preparation:</strong> Reading answers doesn't simulate live voice pressure, coding editors, or system-design whiteboards.</li>
+      <li><strong>Expensive human feedback:</strong> One-on-one coaching isn't accessible for repeated daily drills.</li>
+      <li><strong>Poor browser/cloud resilience:</strong> Many demos rely on paid TTS APIs or fragile local servers that break when deployed.</li>
+    </ul>
+  </div>
+  <div class="card teal">
+    <div class="card-title">ProInterview Design Goals</div>
+    <ul>
+      <li><strong>Full-spectrum simulation:</strong> Behavioral, technical coding, system-design drawing, panel, and realistic avatar interviews.</li>
+      <li><strong>Zero-dependency resilience:</strong> Multi-tier fallbacks for AI voice (WASM → Python → Sarvam → Browser), DB, and jobs.</li>
+      <li><strong>Explainable scoring:</strong> Weighted blend of historical portfolio strength (35%) and live interview performance (65%).</li>
+      <li><strong>Production-ready engineering:</strong> Auth, org multi-tenancy, payments, rate limiting, CSP, PII redaction, and 420 tests.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="section-title" style="margin-top:9px;"><span class="sec-num">02</span> Complete Feature Modules Overview</h2>
+<p>ProInterview contains <strong>22 feature route directories</strong> backed by <strong>101 API endpoints</strong>, organized into four pillars:</p>
+<table style="font-size:7.8pt; margin-top:4px;">
+  <thead>
+    <tr><th style="width:20%">Pillar</th><th style="width:26%">Routes / Pages</th><th style="width:54%">Key Technical Capabilities</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>AI Interview Suite</strong></td>
+      <td><code>/setup</code>, <code>/interview</code>, <code>/realistic-interview</code>, <code>/panel-interview</code>, <code>/scorecard/[id]</code>, <code>/film-room</code></td>
+      <td>Resume PDF parsing, portfolio/GitHub analysis, Gemini-driven adaptive interviewer with live Tag Interception (<code>CHAT</code>/<code>CODE</code>/<code>DRAW</code>), 3D Three.js avatar + Tavus/Daily.co realistic video avatar, session recording, proctoring face checks, voice coach metrics, and STAR scorecards.</td>
+    </tr>
+    <tr>
+      <td><strong>Skill Labs &amp; Practice</strong></td>
+      <td><code>/labs</code>, <code>/coding-lab</code>, <code>/coding-assessment</code>, <code>/system-design</code>, <code>/star-coach</code>, <code>/domains</code></td>
+      <td>Interactive coding workspace with <code>/api/run-code</code> &amp; AI grading (<code>/api/grade-code</code>), drag-and-drop architecture whiteboard, behavioral STAR story coach, domain-specific interview packs, aptitude quizzes, and spaced repetition drills.</td>
+    </tr>
+    <tr>
+      <td><strong>Career &amp; Job Tools</strong></td>
+      <td><code>/ats-match</code>, <code>/jobs</code>, <code>/referrals</code>, <code>/coaches</code>, <code>/profile</code>, <code>/features</code></td>
+      <td>ATS resume-vs-JD matching with SSRF-protected URL extraction, live India job search (Adzuna + curated fallback), resume builder/autofill, roadmaps, daily priority To-Do list with automatic rollover, human coach booking marketplace with Razorpay payments &amp; email reminders.</td>
+    </tr>
+    <tr>
+      <td><strong>Collaboration &amp; Admin</strong></td>
+      <td><code>/community</code>, <code>/admin</code>, <code>/login</code>, <code>/privacy</code></td>
+      <td>Community chat rooms (MongoDB + in-memory fallback), organization admin/employee hierarchy, configurable tier rate limits, labs visibility toggles, study material PDF management, analytics leaderboard, usage metering, and privacy data wipe.</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ==================== TOPIC 3: SYSTEM ARCHITECTURE ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">03</span> High-Level Full-Stack System Architecture</h2>
+<p>ProInterview is engineered as a <strong>single Next.js 16 monolith</strong> (React 19 + TypeScript + Tailwind v4). One codebase serves both the frontend UI and all <strong>101 serverless API routes</strong> under <code>/api/*</code>, eliminating CORS complexity, enabling shared TypeScript contracts between client and server, and deploying seamlessly as a single AWS Amplify application.</p>
+
+<div class="diagram-box" style="padding:6px 8px;">
+  <svg viewBox="0 0 820 390" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <!-- Client Layer -->
+    <rect x="20" y="18" width="780" height="72" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.5"/>
+    <text x="36" y="37" font-size="11" font-weight="700" fill="#312e81">CLIENT LAYER — User Browser (Desktop / Mobile PWA)</text>
+    <rect x="38" y="47" width="165" height="32" rx="6" fill="#fff" stroke="#818cf8"/>
+    <text x="120" y="67" font-size="9.5" text-anchor="middle" fill="#1e293b" font-weight="600">React 19 UI + Tailwind v4</text>
+    <rect x="218" y="47" width="185" height="32" rx="6" fill="#fff" stroke="#818cf8"/>
+    <text x="310" y="67" font-size="9.5" text-anchor="middle" fill="#1e293b" font-weight="600">Three.js 3D Avatar (WebGL)</text>
+    <rect x="418" y="47" width="195" height="32" rx="6" fill="#fff" stroke="#818cf8"/>
+    <text x="515" y="67" font-size="9.5" text-anchor="middle" fill="#1e293b" font-weight="600">Piper WASM + ONNX Worker</text>
+    <rect x="628" y="47" width="155" height="32" rx="6" fill="#fff" stroke="#818cf8"/>
+    <text x="705" y="67" font-size="9.5" text-anchor="middle" fill="#1e293b" font-weight="600">Tab Storage + OPFS</text>
+
+    <!-- Arrows Client -> App -->
+    <line x1="410" y1="90" x2="410" y2="118" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+    <text x="420" y="108" font-size="8.5" fill="#475569">HTTPS + Security Headers (CSP / HSTS / /interview COOP+COEP)</text>
+
+    <!-- Application Layer -->
+    <rect x="20" y="122" width="780" height="106" rx="10" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="36" y="141" font-size="11" font-weight="700" fill="#115e59">APPLICATION LAYER — AWS Amplify Hosting (Next.js 16 App Router + Turbopack)</text>
+
+    <rect x="38" y="152" width="160" height="60" rx="6" fill="#fff" stroke="#14b8a6"/>
+    <text x="118" y="172" font-size="9.5" text-anchor="middle" font-weight="700" fill="#0f172a">src/proxy.ts</text>
+    <text x="118" y="186" font-size="8" text-anchor="middle" fill="#475569">Route Auth Guard</text>
+    <text x="118" y="198" font-size="8" text-anchor="middle" fill="#475569">&amp; Guest Sandbox</text>
+
+    <rect x="214" y="152" width="180" height="60" rx="6" fill="#fff" stroke="#14b8a6"/>
+    <text x="304" y="172" font-size="9.5" text-anchor="middle" font-weight="700" fill="#0f172a">22 Page Routes</text>
+    <text x="304" y="186" font-size="8" text-anchor="middle" fill="#475569">SSR / Static Prerender</text>
+    <text x="304" y="198" font-size="8" text-anchor="middle" fill="#475569">+ Dynamic Code Split</text>
+
+    <rect x="410" y="152" width="195" height="60" rx="6" fill="#fff" stroke="#14b8a6"/>
+    <text x="507" y="172" font-size="9.5" text-anchor="middle" font-weight="700" fill="#0f172a">101 Serverless APIs</text>
+    <text x="507" y="186" font-size="8" text-anchor="middle" fill="#475569">/api/interviewer, /auth, /ats-match</text>
+    <text x="507" y="198" font-size="8" text-anchor="middle" fill="#475569">/todos, /tts, /coaches, /razorpay</text>
+
+    <rect x="621" y="152" width="162" height="60" rx="6" fill="#fff" stroke="#14b8a6"/>
+    <text x="702" y="172" font-size="9.5" text-anchor="middle" font-weight="700" fill="#0f172a">61 Core Utilities</text>
+    <text x="702" y="186" font-size="8" text-anchor="middle" fill="#475569">Auth, Rate Limit, PII, SSRF</text>
+    <text x="702" y="198" font-size="8" text-anchor="middle" fill="#475569">Prompt Guard, Scoring, S3</text>
+
+    <line x1="198" y1="182" x2="213" y2="182" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)"/>
+    <line x1="394" y1="182" x2="409" y2="182" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)"/>
+    <line x1="605" y1="182" x2="620" y2="182" stroke="#475569" stroke-width="1.4" marker-end="url(#arr)"/>
+
+    <!-- Arrows App -> Data & External -->
+    <line x1="200" y1="228" x2="200" y2="258" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+    <line x1="560" y1="228" x2="560" y2="258" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- Data Layer -->
+    <rect x="20" y="262" width="320" height="106" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+    <text x="36" y="281" font-size="10.5" font-weight="700" fill="#92400e">DATA &amp; STORAGE LAYER</text>
+    <rect x="38" y="294" width="136" height="58" rx="6" fill="#fff" stroke="#f59e0b"/>
+    <text x="106" y="315" font-size="9.2" text-anchor="middle" font-weight="700" fill="#0f172a">MongoDB Atlas</text>
+    <text x="106" y="329" font-size="7.8" text-anchor="middle" fill="#475569">21 Mongoose Models</text>
+    <text x="106" y="341" font-size="7.8" text-anchor="middle" fill="#475569">DoH SRV Fallback (dev)</text>
+    <rect x="188" y="294" width="136" height="58" rx="6" fill="#fff" stroke="#f59e0b"/>
+    <text x="256" y="315" font-size="9.2" text-anchor="middle" font-weight="700" fill="#0f172a">Amazon S3</text>
+    <text x="256" y="329" font-size="7.8" text-anchor="middle" fill="#475569">Presigned Uploads</text>
+    <text x="256" y="341" font-size="7.8" text-anchor="middle" fill="#475569">Resumes &amp; Photos</text>
+
+    <!-- External Services Layer -->
+    <rect x="358" y="262" width="442" height="106" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="374" y="281" font-size="10.5" font-weight="700" fill="#5b21b6">EXTERNAL AI, VOICE, PAYMENT &amp; MICROSERVICES</text>
+    <rect x="374" y="294" width="128" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="438" y="311" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">Gemini 3 Flash API</text>
+    <rect x="513" y="294" width="128" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="577" y="311" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">Sarvam AI (Indic/TTS)</text>
+    <rect x="652" y="294" width="132" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="718" y="311" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">FastAPI Piper :8001 (dev)</text>
+    <rect x="374" y="327" width="128" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="438" y="344" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">Razorpay + Webhooks</text>
+    <rect x="513" y="327" width="128" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="577" y="344" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">Gmail SMTP (Pooled)</text>
+    <rect x="652" y="327" width="132" height="27" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="718" y="344" font-size="8.2" text-anchor="middle" font-weight="600" fill="#1e293b">Tavus/Daily.co + Adzuna</text>
+  </svg>
+  <div class="diagram-caption">Diagram 1 — High-Level Full-Stack System Architecture (Single Next.js 16 Monolith on AWS Amplify)</div>
+</div>
+
+<h3>Key Architectural Decision: Why a Monolith Instead of Microservices?</h3>
+<p>Only <strong>one</strong> optional local microservice exists (<code>server/tts/standalone_tts_server.py</code> in FastAPI) because Piper neural synthesis requires Python/ONNX native bindings when running server-side. Everything else stays inside Next.js so a small team gets atomic deployments, zero inter-service latency, shared TypeScript types, and zero cold-start penalties from multiple servers. On production serverless hosting (AWS Amplify), even Python TTS is bypassed automatically by the in-browser Piper WASM Worker and Sarvam Cloud TTS.</p>
+
+<!-- ==================== TOPIC 4: AI INTERVIEW ENGINE ==================== -->
+<h2 class="section-title" style="margin-top:12px;"><span class="sec-num">04</span> AI Interview Engine, Tag Interception &amp; Scoring Math</h2>
+<p>The live interview engine runs as a <strong>4-phase pipeline</strong>: <em>Pre-Analysis → Configuration → Live Tag-Driven Execution → Weighted Post-Interview Evaluation</em>. Rather than hard-coding rigid question trees, the LLM dynamically adapts questions to the candidate's resume, company bank, domain pack, difficulty level, and HR persona — while directly controlling the UI workspace via <strong>Tag Interception</strong>.</p>
+
+<div class="diagram-box" style="padding:6px 8px; margin:5px 0 7px 0;">
+  <svg viewBox="0 0 820 205" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f46e5"/>
+      </marker>
+    </defs>
+    <!-- Phase 1 -->
+    <rect x="14" y="34" width="142" height="84" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.5"/>
+    <text x="85" y="54" font-size="9.5" text-anchor="middle" font-weight="700" fill="#312e81">1. Pre-Analysis</text>
+    <text x="85" y="70" font-size="7.8" text-anchor="middle" fill="#334155">/api/analyze-portfolio</text>
+    <text x="85" y="83" font-size="7.8" text-anchor="middle" fill="#334155">GitHub / LinkedIn / ZIP</text>
+    <rect x="30" y="93" width="110" height="17" rx="4" fill="#4f46e5"/>
+    <text x="85" y="105" font-size="7.8" text-anchor="middle" font-weight="700" fill="#fff">portfolioRating (35%)</text>
+
+    <line x1="156" y1="76" x2="176" y2="76" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+    <!-- Phase 2 -->
+    <rect x="178" y="34" width="136" height="84" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="246" y="54" font-size="9.5" text-anchor="middle" font-weight="700" fill="#115e59">2. Setup &amp; Prefetch</text>
+    <text x="246" y="70" font-size="7.8" text-anchor="middle" fill="#334155">/setup + /api/upload</text>
+    <text x="246" y="83" font-size="7.8" text-anchor="middle" fill="#334155">pdf-parse + Role/Level</text>
+    <text x="246" y="97" font-size="7.5" text-anchor="middle" fill="#0f766e" font-weight="600">router.prefetch('/interview')</text>
+
+    <line x1="314" y1="76" x2="334" y2="76" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+    <!-- Phase 3 Tag SM -->
+    <rect x="336" y="16" width="212" height="172" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="442" y="35" font-size="9.5" text-anchor="middle" font-weight="700" fill="#5b21b6">3. Live Tag-Interception Loop</text>
+    <text x="442" y="48" font-size="7.5" text-anchor="middle" fill="#64748b">POST /api/interviewer (PII redacted + Anti-Leak)</text>
+    <rect x="350" y="58" width="184" height="26" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="442" y="75" font-size="8.2" text-anchor="middle" fill="#1e293b"><tspan font-weight="700" fill="#4f46e5">[MODE:CHAT]</tspan>  Voice/Text Dialogue</text>
+    <rect x="350" y="90" width="184" height="26" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="442" y="107" font-size="8.2" text-anchor="middle" fill="#1e293b"><tspan font-weight="700" fill="#0d9488">[MODE:CODE]</tspan>  Editor + /api/run-code</text>
+    <rect x="350" y="122" width="184" height="26" rx="5" fill="#fff" stroke="#a78bfa"/>
+    <text x="442" y="139" font-size="8.2" text-anchor="middle" fill="#1e293b"><tspan font-weight="700" fill="#d97706">[MODE:DRAW]</tspan>  System Design Board</text>
+    <rect x="350" y="154" width="184" height="24" rx="5" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="442" y="170" font-size="8.2" text-anchor="middle" font-weight="700" fill="#b91c1c">[TERMINATE] -&gt; End Session</text>
+
+    <line x1="548" y1="76" x2="568" y2="76" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+    <!-- Phase 4 -->
+    <rect x="570" y="34" width="122" height="84" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+    <text x="631" y="54" font-size="9.5" text-anchor="middle" font-weight="700" fill="#92400e">4. Grading</text>
+    <text x="631" y="70" font-size="7.6" text-anchor="middle" fill="#334155">/api/analyze-interview</text>
+    <text x="631" y="82" font-size="7.6" text-anchor="middle" fill="#334155">Tech + Comm + Fit</text>
+    <rect x="582" y="93" width="98" height="17" rx="4" fill="#d97706"/>
+    <text x="631" y="105" font-size="7.6" text-anchor="middle" font-weight="700" fill="#fff">interviewScore (65%)</text>
+
+    <line x1="692" y1="76" x2="708" y2="76" stroke="#4f46e5" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+    <!-- Final Score -->
+    <rect x="710" y="34" width="96" height="84" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="758" y="56" font-size="9.2" text-anchor="middle" font-weight="700" fill="#166534">Final Score</text>
+    <text x="758" y="73" font-size="7.5" text-anchor="middle" fill="#14532d">0.35 * Portfolio</text>
+    <text x="758" y="85" font-size="7.5" text-anchor="middle" fill="#14532d">+ 0.65 * Interview</text>
+    <text x="758" y="102" font-size="7.5" text-anchor="middle" font-weight="700" fill="#15803d">Scorecard + Sync</text>
+  </svg>
+  <div class="diagram-caption">Diagram 2 — AI Interview Lifecycle, Tag-Interception State Machine &amp; Deterministic 35/65 Weighted Scoring</div>
+</div>
+
+<div class="two-col">
+  <div class="card purple">
+    <div class="card-title">Why Tag Interception Is Innovative</div>
+    Normally LLMs only output passive text. By enforcing bracketed protocol tokens (<code>[MODE:CODE]</code>, <code>[MODE:DRAW]</code>, <code>[MODE:CHAT]</code>, <code>[TERMINATE]</code>) in the system prompt and stripping them before UI rendering and TTS playback, the AI <strong>orchestrates the React layout in real time</strong> without fragile JSON tool-calling failures.
+  </div>
+  <div class="card">
+    <div class="card-title">Weighted Scoring Formula (<code>src/utils/scoring.ts</code>)</div>
+    <pre style="margin:3px 0;">finalScore = Math.round(
+  clampScore(portfolioRating) * 0.35 +
+  clampScore(interviewScore)  * 0.65
+);</pre>
+    Prevents a lucky 5-minute chat from overriding weak projects, while keeping live pressure performance dominant.
+  </div>
+</div>
+
+<!-- ==================== TOPIC 5: VOICE ENGINE ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">05</span> Custom Multi-Tier Voice Engine &amp; 3D Avatar Lip-Sync</h2>
+<p>Instead of paying per-character fees for cloud TTS (like ElevenLabs) or crashing when a local daemon isn't running, ProInterview implements a <strong>resilient 4-tier Text-to-Speech pipeline</strong> paired with a <strong>zero-lag 60 FPS WebGL lip-sync engine</strong> and browser-based Speech-to-Text input.</p>
+
+<div class="diagram-box">
+  <svg viewBox="0 0 820 300" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+      </marker>
+    </defs>
+
+    <!-- STT Row -->
+    <rect x="16" y="14" width="788" height="58" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="30" y="31" font-size="9.5" font-weight="700" fill="#0c4a6e">VOICE INPUT (Candidate -&gt; AI)</text>
+    <rect x="30" y="38" width="120" height="26" rx="5" fill="#fff" stroke="#38bdf8"/>
+    <text x="90" y="55" font-size="8.2" text-anchor="middle" font-weight="600">Microphone</text>
+    <line x1="150" y1="51" x2="178" y2="51" stroke="#334155" stroke-width="1.4" marker-end="url(#arr3)"/>
+    <rect x="180" y="38" width="230" height="26" rx="5" fill="#fff" stroke="#38bdf8"/>
+    <text x="295" y="55" font-size="8.1" text-anchor="middle" font-weight="600">Web Speech API (auto-restart + retry)</text>
+    <line x1="410" y1="51" x2="438" y2="51" stroke="#334155" stroke-width="1.4" marker-end="url(#arr3)"/>
+    <rect x="440" y="38" width="170" height="26" rx="5" fill="#fff" stroke="#38bdf8"/>
+    <text x="525" y="55" font-size="8.1" text-anchor="middle" font-weight="600">Voice Coach (WPM / Pauses)</text>
+    <line x1="610" y1="51" x2="638" y2="51" stroke="#334155" stroke-width="1.4" marker-end="url(#arr3)"/>
+    <rect x="640" y="38" width="148" height="26" rx="5" fill="#0284c7"/>
+    <text x="714" y="55" font-size="8.2" text-anchor="middle" font-weight="700" fill="#fff">POST /api/interviewer</text>
+
+    <!-- TTS Block -->
+    <rect x="16" y="88" width="788" height="198" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="30" y="106" font-size="9.5" font-weight="700" fill="#5b21b6">VOICE OUTPUT — MULTI-TIER TTS FALLBACK + 60 FPS 3D LIP-SYNC</text>
+
+    <!-- Hook -->
+    <rect x="30" y="122" width="145" height="62" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="102" y="142" font-size="8.6" text-anchor="middle" font-weight="700" fill="#1e293b">useAvatarSpeech.ts</text>
+    <text x="102" y="156" font-size="7.5" text-anchor="middle" fill="#475569">Strip tags, chunk ~240ch</text>
+    <text x="102" y="168" font-size="7.5" text-anchor="middle" fill="#475569">Prefetch after Tier check</text>
+    <text x="102" y="179" font-size="7.2" text-anchor="middle" fill="#6d28d9">Throttled UI state only</text>
+
+    <!-- Tier 1 -->
+    <line x1="175" y1="138" x2="205" y2="138" stroke="#334155" stroke-width="1.4" marker-end="url(#arr3)"/>
+    <rect x="207" y="116" width="215" height="44" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
+    <text x="314" y="133" font-size="8.4" text-anchor="middle" font-weight="700" fill="#166534">Tier 1 (Primary): Web Worker</text>
+    <text x="314" y="146" font-size="7.3" text-anchor="middle" fill="#14532d">piperWasmWorker.ts -&gt; ONNX 1.31.1</text>
+    <text x="314" y="156" font-size="7.1" text-anchor="middle" fill="#14532d">WASM + en_US-lessac-medium.onnx (OPFS)</text>
+
+    <!-- Tier 2 -->
+    <line x1="175" y1="168" x2="205" y2="196" stroke="#334155" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#arr3)"/>
+    <rect x="207" y="172" width="215" height="58" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+    <text x="314" y="187" font-size="8.3" text-anchor="middle" font-weight="700" fill="#92400e">Tier 2: POST /api/tts/synthesize</text>
+    <text x="314" y="200" font-size="7.3" text-anchor="middle" fill="#78350f">2a. Python FastAPI Piper :8001 (dev spawn)</text>
+    <text x="314" y="212" font-size="7.3" text-anchor="middle" fill="#78350f">2b. HumanAI Lab Server :8000 (manual)</text>
+    <text x="314" y="224" font-size="7.3" text-anchor="middle" fill="#78350f">2c. Sarvam AI Cloud TTS (prod fallback)</text>
+
+    <!-- Tier 3 -->
+    <line x1="102" y1="184" x2="205" y2="255" stroke="#334155" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#arr3)"/>
+    <rect x="207" y="238" width="215" height="36" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>
+    <text x="314" y="254" font-size="8.2" text-anchor="middle" font-weight="700" fill="#334155">Tier 3 (Guaranteed Fallback)</text>
+    <text x="314" y="266" font-size="7.3" text-anchor="middle" fill="#475569">window.speechSynthesis + onboundary</text>
+
+    <!-- Audio Sync -->
+    <line x1="422" y1="138" x2="458" y2="165" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arr3)"/>
+    <line x1="422" y1="200" x2="458" y2="180" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr3)"/>
+    <rect x="460" y="132" width="166" height="82" rx="6" fill="#fff" stroke="#4f46e5" stroke-width="1.4"/>
+    <text x="543" y="151" font-size="8.5" text-anchor="middle" font-weight="700" fill="#312e81">avatarAudioService.ts</text>
+    <text x="543" y="164" font-size="7.4" text-anchor="middle" fill="#475569">Web Audio decodeAudioData</text>
+    <text x="543" y="176" font-size="7.4" text-anchor="middle" fill="#475569">lipSync.ts PCM 15ms align</text>
+    <text x="543" y="188" font-size="7.4" text-anchor="middle" fill="#475569">Silence gate + tail trim</text>
+    <text x="543" y="203" font-size="7.5" text-anchor="middle" font-weight="700" fill="#4f46e5">liveLipSync mutable ref</text>
+
+    <line x1="422" y1="256" x2="652" y2="232" stroke="#64748b" stroke-width="1.3" stroke-dasharray="3,2" marker-end="url(#arr3)"/>
+    <line x1="626" y1="173" x2="652" y2="195" stroke="#4f46e5" stroke-width="1.7" marker-end="url(#arr3)"/>
+
+    <!-- Three.js Renderer -->
+    <rect x="654" y="146" width="136" height="106" rx="6" fill="#0f172a" stroke="#6366f1" stroke-width="1.6"/>
+    <text x="722" y="168" font-size="8.5" text-anchor="middle" font-weight="700" fill="#a5b4fc">RealisticHuman</text>
+    <text x="722" y="180" font-size="8.5" text-anchor="middle" font-weight="700" fill="#a5b4fc">Renderer.tsx</text>
+    <text x="722" y="198" font-size="7.3" text-anchor="middle" fill="#e2e8f0">Single Three.js WebGL</text>
+    <text x="722" y="210" font-size="7.3" text-anchor="middle" fill="#e2e8f0">ARKit 52 Morph Targets</text>
+    <text x="722" y="222" font-size="7.3" text-anchor="middle" fill="#e2e8f0">60 FPS, 0ms React lag</text>
+    <text x="722" y="236" font-size="7.1" text-anchor="middle" fill="#67e8f9">exp(-rate * delta) damp</text>
+  </svg>
+  <div class="diagram-caption">Diagram 3 — Multi-Tier Voice Engine, Dedicated Web Worker &amp; Zero-Lag 60 FPS Lip-Sync Pipeline</div>
+</div>
+
+<!-- ==================== TOPIC 6: WHY FASTAPI & OWN TTS ==================== -->
+<h2 class="section-title" style="margin-top:12px;"><span class="sec-num">06</span> Deep Dive: Why FastAPI, Uvicorn &amp; Our Own Piper TTS Engine?</h2>
+<p>Lecturers frequently ask: <em>"Why didn't you just use browser speechSynthesis or Google Cloud TTS? And why build a separate FastAPI server?"</em> Here is the exact engineering reasoning:</p>
+
+<div class="two-col">
+  <div class="card teal">
+    <div class="card-title">Why Our Own Piper TTS Engine?</div>
+    <ul>
+      <li><strong>Zero recurring API cost:</strong> Commercial neural TTS APIs (ElevenLabs, Azure, AWS Polly) bill per character. For daily student mock interviews with long AI feedback, costs explode rapidly.</li>
+      <li><strong>Natural neural quality:</strong> Browser <code>window.speechSynthesis</code> sounds robotic and differs wildly across OS/browsers. Piper (<code>en_US-lessac-medium.onnx</code>) delivers consistent, warm neural speech everywhere.</li>
+      <li><strong>100% Privacy &amp; Offline-Capable:</strong> In the browser Web Worker, models cache in OPFS (Origin Private File System) so interview text never leaves the device to a third-party TTS vendor.</li>
+      <li><strong>Deterministic Lip-Sync Control:</strong> Owning the raw 22.05 kHz PCM WAV output lets us run RMS energy modulation and exact 15ms waveform silence gating for realistic 3D mouth movement.</li>
+      <li><strong>Serverless Compatibility:</strong> Running Piper via ONNX Runtime Web + WebAssembly means <strong>zero backend Python daemon is required on AWS Amplify</strong>.</li>
+    </ul>
+  </div>
+  <div class="card purple">
+    <div class="card-title">Why FastAPI + Uvicorn + Pydantic (Python)?</div>
+    <ul>
+      <li><strong>Why Python for TTS fallback?</strong> The official <code>piper-tts</code> ecosystem, <code>onnxruntime</code>, and <code>numpy</code> audio processing are native to Python — not Node.js.</li>
+      <li><strong>Why FastAPI over Flask/Django?</strong> FastAPI is built on ASGI with native <code>async/await</code>, automatic OpenAPI docs (<code>/docs</code>), minimal memory footprint, and ~2–4× lower overhead than Django (which ships unnecessary ORM/admin layers for a stateless TTS microservice).</li>
+      <li><strong>Why Uvicorn?</strong> High-performance async ASGI server ideal for serving concurrent local <code>POST /api/tts/synthesize</code> and <code>GET /api/tts/health</code> probes smoothly.</li>
+      <li><strong>Why Pydantic?</strong> Enforces strict input validation (e.g., <code>speed: float = Field(1.0, ge=0.5, le=2.0)</code>) and typed JSON response schemas (<code>SynthesizeResponse</code>) automatically.</li>
+      <li><strong>Note on ONNX vs WASM:</strong> <em>ONNX</em> is the trained AI voice model format; <em>WASM</em> is the browser runtime that executes it locally. They work together in Tier 1, not as separate fallbacks.</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ==================== TOPIC 7: LIBRARY JUSTIFICATION CATALOG ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">07</span> Complete Library, Framework &amp; Module Justification</h2>
+<p>Every major dependency in <code>package.json</code>, <code>server/tts/requirements.txt</code>, and <code>src/utils/</code> was chosen for a specific engineering reason rather than convenience:</p>
+
+<h3>A. Core Web Framework &amp; UI</h3>
+<table>
+  <thead>
+    <tr><th style="width:23%">Library / Tool</th><th style="width:16%">Layer</th><th style="width:61%">Why It Was Chosen (vs. Alternatives)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Next.js 16 + Turbopack</strong></td><td>Full-Stack</td><td>Unified App Router monolith for SSR pages + 101 serverless API routes, automatic code-splitting, Rust-based Turbopack builds (faster HMR than Webpack), and first-class AWS Amplify deployment.</td></tr>
+    <tr><td><strong>React 19</strong></td><td>Frontend</td><td>Modern concurrent rendering, automatic batching of state updates, clean hooks ecosystem, and smooth compatibility with <code>next/dynamic</code> lazy loading.</td></tr>
+    <tr><td><strong>TypeScript 5.9</strong></td><td>Language</td><td>End-to-end compile-time safety shared between Mongoose schemas, API payloads, and React UI — catches regressions before runtime (verified by <code>tsc --noEmit</code> in CI).</td></tr>
+    <tr><td><strong>Tailwind CSS v4</strong></td><td>Styling</td><td>Utility-first CSS with zero dead-style bloat, rapid dark/light/eye-protect theming, and responsive grid layouts without large custom CSS bundles.</td></tr>
+    <tr><td><strong>Framer Motion</strong></td><td>Animation</td><td>Hardware-accelerated React animations for smooth modals, transitions, and interview state feedback with minimal boilerplate.</td></tr>
+    <tr><td><strong>Lucide React</strong></td><td>Icons</td><td>Tree-shakeable crisp SVG icon set (only imported icons enter the bundle — lighter than Font Awesome).</td></tr>
+    <tr><td><strong>@dnd-kit/*</strong></td><td>Interactivity</td><td>Accessible, lightweight drag-and-drop engine for system design boards and sortable UI lists (preferred over unmaintained <code>react-beautiful-dnd</code>).</td></tr>
+    <tr><td><strong>react-select</strong></td><td>Forms</td><td>Searchable, multi-select dropdowns for skills, roles, and filters with keyboard accessibility.</td></tr>
+  </tbody>
+</table>
+
+<h3>B. AI, Voice, Media &amp; 3D Rendering</h3>
+<table>
+  <thead>
+    <tr><th style="width:23%">Library / Module</th><th style="width:16%">Layer</th><th style="width:61%">Why It Was Chosen (vs. Alternatives)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>@google/generative-ai</strong></td><td>LLM Engine</td><td>Official Gemini SDK powering <code>gemini-3-flash-preview</code> with low latency, multimodal support (resume/image/code attachments), and cost-efficient token pricing. Wrapped in <code>src/utils/gemini.ts</code> with key rotation, timeout protection, and fallback logic.</td></tr>
+    <tr><td><strong>@zahid0/piper-tts-web</strong></td><td>Client TTS</td><td>Enables serverless Piper neural voice synthesis right inside the browser via OPFS caching — eliminating dedicated Python servers on AWS Amplify.</td></tr>
+    <tr><td><strong>onnxruntime-web (1.31.1)</strong></td><td>ML Runtime</td><td>Executes the <code>.onnx</code> voice model inside a WebAssembly Web Worker with optional multi-threading (<code>SharedArrayBuffer</code> via <code>COOP/COEP</code>).</td></tr>
+    <tr><td><strong>Sarvam AI (custom util)</strong></td><td>Indic/Cloud TTS</td><td>Provides authentic Indian-accented English &amp; Indic language TTS/chat (<code>hi-IN</code>, <code>kn-IN</code>, <code>ta-IN</code>, etc.) as both an optional provider and production cloud TTS fallback.</td></tr>
+    <tr><td><strong>Three.js (0.186)</strong></td><td>3D Avatar</td><td>Industry-standard WebGL library rendering <code>facecap.glb</code> with PBR lighting (<code>RoomEnvironment</code>), mouse gaze tracking, blinking, and ARKit 52 blendshape lip-sync at 60 FPS.</td></tr>
+    <tr><td><strong>FastAPI + Uvicorn + Pydantic</strong></td><td>Python TTS</td><td>Stateless local neural TTS microservice (<code>server/tts/</code>) with async ASGI serving, strict speed/text validation, and auto-generated OpenAPI documentation.</td></tr>
+    <tr><td><strong>piper-tts (1.9.2) + NumPy</strong></td><td>Python Engine</td><td>Runs local <code>en_US-lessac-medium.onnx</code> inference with <code>SynthesisConfig(length_scale)</code> speed control and vectorized RMS audio energy modulation for visemes.</td></tr>
+    <tr><td><strong>Tavus / Daily.co APIs</strong></td><td>Video Avatar</td><td>Optional photorealistic talking-head streaming via WebRTC (<code>/realistic-interview</code>) for premium realistic interview mode.</td></tr>
+  </tbody>
+</table>
+
+<h3>C. Data, Storage, Parsing, Payments, Security &amp; Testing</h3>
+<table>
+  <thead>
+    <tr><th style="width:23%">Library / Module</th><th style="width:16%">Layer</th><th style="width:61%">Why It Was Chosen (vs. Alternatives)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>MongoDB Atlas + Mongoose 9</strong></td><td>Database</td><td>Flexible document model fits variable AI outputs (transcripts, parsed resumes, roadmaps, scorecards, whiteboard JSON). Mongoose adds schema validation, indexing, and connection caching. Includes DoH SRV resolution in dev to bypass blocked UDP port 53.</td></tr>
+    <tr><td><strong>@aws-sdk/client-s3 + presigner</strong></td><td>Cloud Storage</td><td>Direct presigned S3 uploads for resumes and profile photos, keeping large binary payloads off Next.js API memory and MongoDB documents (graceful Mongo fallback if unset).</td></tr>
+    <tr><td><strong>bcryptjs + Node <code>crypto</code></strong></td><td>Auth/Security</td><td><code>bcryptjs</code> salts &amp; hashes passwords and OTP codes safely in pure JS (no native build errors on Windows/Amplify); Node's built-in <code>crypto.createHmac</code> + <code>timingSafeEqual</code> implements zero-dependency HS256 JWT signing &amp; verification.</td></tr>
+    <tr><td><strong>zod</strong></td><td>Validation</td><td>Runtime TypeScript-first schema validation for untrusted API inputs and request bodies.</td></tr>
+    <tr><td><strong>marked + DOMPurify</strong></td><td>Rendering</td><td><code>marked</code> converts AI markdown reports/transcripts to HTML; <code>DOMPurify</code> strictly strips XSS vectors before passing HTML to <code>dangerouslySetInnerHTML</code>.</td></tr>
+    <tr><td><strong>pdf-parse</strong></td><td>Parsing</td><td>Extracts plain text from uploaded PDF resumes on the server (externalized via <code>serverExternalPackages</code> to avoid bundler issues).</td></tr>
+    <tr><td><strong>jszip</strong></td><td>Parsing</td><td>Unzips uploaded project repository <code>.zip</code> archives in memory so Gemini can audit real code structure during portfolio pre-analysis.</td></tr>
+    <tr><td><strong>heic2any</strong></td><td>Media</td><td>Converts iPhone HEIC photos to standard web formats client-side before upload.</td></tr>
+    <tr><td><strong>html2canvas</strong></td><td>Diagnostics</td><td>Loaded lazily on demand when a candidate reports a UI/whiteboard glitch to capture diagnostic room screenshots.</td></tr>
+    <tr><td><strong>Razorpay</strong></td><td>Payments</td><td>Indian-native payment gateway supporting UPI/cards/netbanking for subscriptions and coach bookings, verified via HMAC webhook signatures.</td></tr>
+    <tr><td><strong>Nodemailer (pooled SMTP)</strong></td><td>Email</td><td>Sends OTP verification codes, booking confirmations, and reminders via a cached pooled Gmail SMTP transport (eliminating repeated TLS handshakes).</td></tr>
+    <tr><td><strong>@react-oauth/google</strong></td><td>SSO</td><td>Standard Google Sign-In flow alongside email/password + OTP auth.</td></tr>
+    <tr><td><strong>Vitest 3 + ESLint 9</strong></td><td>Quality</td><td>Fast Vite-native unit/security test runner (52 suites, 420 tests) + flat-config ESLint enforced in GitHub Actions CI.</td></tr>
+  </tbody>
+</table>
+
+<h3>D. Key Internal Modules (<code>src/utils/</code>, <code>src/services/</code>, <code>src/hooks/</code>, <code>src/workers/</code>)</h3>
+<table>
+  <thead>
+    <tr><th style="width:28%">Module Path</th><th style="width:16%">Domain</th><th style="width:56%">Purpose &amp; Architectural Reason It Exists</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>src/utils/gemini.ts</code></td><td>AI Orchestration</td><td>Centralizes Gemini API key rotation, timeout guards, and model fallback so no route hangs or exposes duplicate SDK boilerplate.</td></tr>
+    <tr><td><code>src/utils/scoring.ts</code></td><td>Evaluation</td><td>Pure deterministic formula (<code>0.35 * portfolio + 0.65 * interview</code>) with clamping so UI, scorecard, and tests share identical math.</td></tr>
+    <tr><td><code>src/utils/lipSync.ts</code></td><td>Voice / 3D</td><td>Digraph-aware English word-to-viseme mapper + weighted punctuation timing + 15ms PCM waveform silence gating for realistic mouth sync.</td></tr>
+    <tr><td><code>src/services/avatarAudioService.ts</code></td><td>Web Audio</td><td>Decodes WAV audio, trims dead trailing silence, computes live RMS energy, and updates the mutable <code>liveLipSync</code> ref at 60 FPS without React re-renders.</td></tr>
+    <tr><td><code>src/services/piperWasmService.ts</code></td><td>Client TTS Bridge</td><td>Manages Web Worker request IDs, timeouts, download progress, and clean fallback termination so WASM never crashes the main UI thread.</td></tr>
+    <tr><td><code>src/workers/piperWasmWorker.ts</code></td><td>Web Worker</td><td>Runs Piper phonemizer + <code>onnxruntime-web@1.31.1</code> WASM + WAV-to-Base64 encoding on a background CPU thread.</td></tr>
+    <tr><td><code>src/hooks/useAvatarSpeech.ts</code></td><td>Speech Hook</td><td>Orchestrates ~240-char sentence chunking, Tier 1→2→3 TTS fallbacks, throttled badge state, and <code>speechSynthesis.onboundary</code> word tracking.</td></tr>
+    <tr><td><code>src/utils/db.ts</code></td><td>Database</td><td>Global cached Mongoose connection (prevents connection explosions in serverless/HMR) + DNS-over-HTTPS (DoH) SRV resolution for blocked UDP port 53 in dev.</td></tr>
+    <tr><td><code>src/utils/auth.ts</code></td><td>Authentication</td><td>Zero-dependency HS256 JWT signing/verification with <code>crypto.timingSafeEqual</code>, Bearer-first priority over cookies, and safe <code>Secure</code> cookie detection.</td></tr>
+    <tr><td><code>src/utils/tabSession.ts</code></td><td>Multi-Tab Auth</td><td>Tracks unique tab identity via <code>window.name</code> and <code>BroadcastChannel</code> to detect duplicated tabs and prevent cross-account credential leakage.</td></tr>
+    <tr><td><code>src/utils/rateLimit.ts</code></td><td>Abuse Protection</td><td>Sliding-window limiter supporting hardcoded auth limits and admin-configurable MongoDB tier limits cached 60s in memory (fail-closed defaults).</td></tr>
+    <tr><td><code>src/utils/promptGuard.ts</code> &amp; <code>pii.ts</code></td><td>AI Safety</td><td>Appends <code>ANTI_LEAK_SUFFIX</code> to system prompts and redacts sensitive PII (emails, phones, IDs) before sending resume text to external LLMs.</td></tr>
+    <tr><td><code>src/utils/ssrf.ts</code></td><td>Network Safety</td><td>Blocks private/loopback IP ranges and unsafe protocols when fetching external job URLs in <code>/api/ats-match/extract-url</code>.</td></tr>
+    <tr><td><code>src/utils/mailer.ts</code></td><td>Notifications</td><td>Module-cached pooled Gmail SMTP transporter for fast OTP delivery, coach booking confirmations, reminders, and unread digests.</td></tr>
+    <tr><td><code>src/utils/s3.ts</code> &amp; <code>s3ClientUpload.ts</code></td><td>Object Storage</td><td>Generates presigned AWS S3 URLs for direct browser uploads of resumes/avatars with graceful base64/MongoDB fallback when S3 is unconfigured.</td></tr>
+    <tr><td><code>src/utils/voiceCoach.ts</code></td><td>Speech Analytics</td><td>Computes real-time WPM, pause duration, filler word counts, and confidence snapshots from finalized speech transcripts.</td></tr>
+    <tr><td><code>src/utils/storage.ts</code> &amp; <code>cloudSync.ts</code></td><td>Offline Sync</td><td>User-scoped browser storage (<code>key_userId</code>) paired with <code>/api/sync-sessions</code> &amp; <code>/api/sync-prep</code> reconciliation for offline resilience.</td></tr>
+    <tr><td><code>src/utils/interviewIssueDetector.ts</code></td><td>Diagnostics</td><td>Detects when candidates mention UI/whiteboard/code glitches and auto-logs a diagnostic ticket with room screenshot without penalizing the candidate.</td></tr>
+  </tbody>
+</table>
+
+<!-- ==================== TOPIC 8: DATABASE SCHEMA ARCHITECTURE ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">08</span> Database &amp; Domain Schema Architecture (21 Mongoose Models)</h2>
+<p>ProInterview organizes its <strong>21 Mongoose models</strong> (<code>src/models/</code>) into six clean functional domains, supporting both individual learners and multi-tenant organizations (Admins + Employees):</p>
+
+<div class="diagram-box">
+  <svg viewBox="0 0 820 265" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <!-- Domain 1 -->
+    <rect x="14" y="14" width="252" height="114" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.4"/>
+    <text x="28" y="33" font-size="9.5" font-weight="700" fill="#312e81">1. Identity &amp; Organization</text>
+    <text x="28" y="51" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">User</tspan> (individual accounts, OTP, plan)</text>
+    <text x="28" y="66" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">OrgAdmin</tspan> (organization owner)</text>
+    <text x="28" y="81" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">OrgEmployee</tspan> (linked via adminId)</text>
+    <text x="28" y="96" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">ProfileData</tspan> (extended user profile)</text>
+    <text x="28" y="114" font-size="7.3" fill="#4338ca">Indexed by identifier (case-insensitive)</text>
+
+    <!-- Domain 2 -->
+    <rect x="284" y="14" width="252" height="114" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.4"/>
+    <text x="298" y="33" font-size="9.5" font-weight="700" fill="#115e59">2. Interviews, Prep &amp; Career</text>
+    <text x="298" y="51" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">CloudSession</tspan> (synced interviews)</text>
+    <text x="298" y="66" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Scorecard</tspan> (shareable report + scores)</text>
+    <text x="298" y="81" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">SavedResume</tspan> (resume versions)</text>
+    <text x="298" y="96" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Roadmap</tspan> (AI learning plans)</text>
+    <text x="298" y="111" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Todo</tspan> &amp; <tspan font-weight="700">JobApplication</tspan></text>
+
+    <!-- Domain 3 -->
+    <rect x="554" y="14" width="252" height="114" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+    <text x="568" y="33" font-size="9.5" font-weight="700" fill="#92400e">3. Coaching Marketplace</text>
+    <text x="568" y="51" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Coach</tspan> (catalog, specialties, pricing)</text>
+    <text x="568" y="66" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">CoachBooking</tspan> (slot, Meet link,</text>
+    <text x="568" y="79" font-size="8.2" fill="#1e293b">  payment status, reminder flag)</text>
+    <text x="568" y="96" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Notification</tspan> (in-app + digest mail)</text>
+    <text x="568" y="114" font-size="7.3" fill="#b45309">Cron reminder endpoint: CRON_SECRET</text>
+
+    <!-- Domain 4 -->
+    <rect x="14" y="144" width="252" height="106" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="28" y="163" font-size="9.5" font-weight="700" fill="#5b21b6">4. Community &amp; Collaboration</text>
+    <text x="28" y="182" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">CommunityRoom</tspan> (topic channels)</text>
+    <text x="28" y="198" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">CommunityMessage</tspan> (likes, uploads,</text>
+    <text x="28" y="211" font-size="8.2" fill="#1e293b">  in-memory fallback if DB down)</text>
+    <text x="28" y="229" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">Feedback</tspan> (glitch reports + tickets)</text>
+
+    <!-- Domain 5 -->
+    <rect x="284" y="144" width="252" height="106" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="298" y="163" font-size="9.5" font-weight="700" fill="#0c4a6e">5. Synthetic Data Generator</text>
+    <text x="298" y="182" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">SyntheticFolder</tspan> (user workspaces)</text>
+    <text x="298" y="198" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">SyntheticFile</tspan> (generated datasets,</text>
+    <text x="298" y="211" font-size="8.2" fill="#1e293b">  visibility flags, duplicate support)</text>
+    <text x="298" y="232" font-size="7.3" fill="#0369a1">Isolated from user interview records</text>
+
+    <!-- Domain 6 -->
+    <rect x="554" y="144" width="252" height="106" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/>
+    <text x="568" y="163" font-size="9.5" font-weight="700" fill="#0f172a">6. Admin &amp; Platform Config</text>
+    <text x="568" y="182" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">RateLimitConfig</tspan> (per-tier limits,</text>
+    <text x="568" y="195" font-size="8.2" fill="#1e293b">  cached 60s in memory)</text>
+    <text x="568" y="211" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">TierFeatureConfig</tspan> (feature flags)</text>
+    <text x="568" y="227" font-size="8.2" fill="#1e293b">• <tspan font-weight="700">LabsVisibilityConfig</tspan> (lab toggles)</text>
+  </svg>
+  <div class="diagram-caption">Diagram 4 — Domain-Grouped MongoDB Schema Architecture (21 Mongoose Collections)</div>
+</div>
+
+<!-- ==================== TOPIC 9: MULTI-TAB & OFFLINE SYNC ==================== -->
+<h2 class="section-title" style="margin-top:10px;"><span class="sec-num">09</span> Multi-Tab Session Isolation &amp; Offline Sync Architecture</h2>
+<p>A subtle real-world bug in web apps is opening two browser tabs (or duplicating a tab) with different accounts — shared <code>localStorage</code> and cookies cause one user to overwrite the other. ProInterview solves this with <strong><code>tabSession.ts</code></strong> + <strong><code>BroadcastChannel</code></strong> + <strong>offline cloud sync</strong>:</p>
+
+<div class="diagram-box">
+  <svg viewBox="0 0 820 155" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+      </marker>
+    </defs>
+    <rect x="16" y="18" width="215" height="120" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.4"/>
+    <text x="123" y="38" font-size="9.2" text-anchor="middle" font-weight="700" fill="#312e81">Browser Tab A</text>
+    <text x="123" y="55" font-size="7.8" text-anchor="middle" fill="#334155">window.name = tab_id_A</text>
+    <text x="123" y="70" font-size="7.8" text-anchor="middle" fill="#334155">sessionStorage (User A token)</text>
+    <text x="123" y="88" font-size="7.6" text-anchor="middle" fill="#4338ca" font-weight="600">Scoped key: key_userA</text>
+    <text x="123" y="106" font-size="7.4" text-anchor="middle" fill="#475569">Offline items prefixed todo_*</text>
+    <text x="123" y="122" font-size="7.4" text-anchor="middle" fill="#475569">Bearer header priority on fetch</text>
+
+    <line x1="231" y1="62" x2="310" y2="62" stroke="#4f46e5" stroke-width="1.4" marker-end="url(#arr4)" marker-start="url(#arr4)"/>
+    <rect x="236" y="36" width="70" height="20" rx="4" fill="#e0e7ff"/>
+    <text x="271" y="49" font-size="6.8" text-anchor="middle" font-weight="700" fill="#3730a3">PROBE /</text>
+    <text x="271" y="78" font-size="6.8" text-anchor="middle" fill="#475569">BroadcastChannel</text>
+
+    <rect x="312" y="18" width="215" height="120" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="419" y="38" font-size="9.2" text-anchor="middle" font-weight="700" fill="#5b21b6">Browser Tab B (Duplicate)</text>
+    <text x="419" y="55" font-size="7.8" text-anchor="middle" fill="#334155">Detects claimed tab_id_A</text>
+    <text x="419" y="70" font-size="7.8" text-anchor="middle" fill="#334155">Generates new tab_id_B</text>
+    <text x="419" y="88" font-size="7.6" text-anchor="middle" fill="#6d28d9" font-weight="600">Purges cloned TAB_AUTH_KEYS</text>
+    <text x="419" y="106" font-size="7.4" text-anchor="middle" fill="#475569">Independent login session</text>
+    <text x="419" y="122" font-size="7.4" text-anchor="middle" fill="#475569">No cross-account leakage</text>
+
+    <line x1="527" y1="78" x2="578" y2="78" stroke="#0d9488" stroke-width="1.6" marker-end="url(#arr4)"/>
+    <rect x="580" y="18" width="224" height="120" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.4"/>
+    <text x="692" y="38" font-size="9.2" text-anchor="middle" font-weight="700" fill="#115e59">Cloud Reconciliation Sync</text>
+    <text x="692" y="58" font-size="8" text-anchor="middle" fill="#1e293b">• /api/sync-sessions</text>
+    <text x="692" y="74" font-size="8" text-anchor="middle" fill="#1e293b">• /api/sync-prep</text>
+    <text x="692" y="90" font-size="8" text-anchor="middle" fill="#1e293b">• /api/todos (offline sync)</text>
+    <text x="692" y="110" font-size="7.5" text-anchor="middle" fill="#0f766e" font-weight="600">localStorage heals automatically</text>
+    <text x="692" y="124" font-size="7.5" text-anchor="middle" fill="#0f766e">when network/login resumes</text>
+  </svg>
+  <div class="diagram-caption">Diagram 5 — Multi-Tab Session Isolation (<code>BroadcastChannel</code>) &amp; Offline-to-Cloud Sync Architecture</div>
+</div>
+
+<!-- ==================== TOPIC 10: SECURITY & AUTH ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">10</span> Security, Authentication &amp; Defense-in-Depth</h2>
+<p>ProInterview applies <strong>layered security controls</strong> verified by dedicated automated tests (<code>auth-security.test.ts</code>, <code>authorization.test.ts</code>, <code>secrets-audit.test.ts</code>, <code>security-headers.test.ts</code>, <code>security-input.test.ts</code>, <code>prompt-guard.test.ts</code>, <code>pii.test.ts</code>, <code>privacy-data-leakage.test.ts</code>, <code>rate-limit.test.ts</code>):</p>
+
+<div class="diagram-box">
+  <svg viewBox="0 0 820 132" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="12" y="20" width="122" height="90" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.3"/>
+    <text x="73" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#991b1b">1. HTTP Headers</text>
+    <text x="73" y="58" font-size="7.3" text-anchor="middle" fill="#450a0a">Strict CSP, HSTS</text>
+    <text x="73" y="70" font-size="7.3" text-anchor="middle" fill="#450a0a">X-Frame, nosniff</text>
+    <text x="73" y="84" font-size="7.1" text-anchor="middle" fill="#7f1d1d">/interview only:</text>
+    <text x="73" y="96" font-size="7.1" text-anchor="middle" fill="#7f1d1d">COOP + COEP</text>
+
+    <line x1="134" y1="65" x2="152" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#arr5)"/>
+
+    <rect x="154" y="20" width="120" height="90" rx="7" fill="#ffedd5" stroke="#ea580c" stroke-width="1.3"/>
+    <text x="214" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#9a3412">2. Route Proxy</text>
+    <text x="214" y="58" font-size="7.3" text-anchor="middle" fill="#431407">src/proxy.ts</text>
+    <text x="214" y="72" font-size="7.3" text-anchor="middle" fill="#431407">Blocks unauth</text>
+    <text x="214" y="84" font-size="7.3" text-anchor="middle" fill="#431407">Sandboxes Guests</text>
+    <text x="214" y="96" font-size="7.1" text-anchor="middle" fill="#7c2d12">from /admin, /setup</text>
+
+    <line x1="274" y1="65" x2="292" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#arr5)"/>
+
+    <rect x="294" y="20" width="126" height="90" rx="7" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.3"/>
+    <text x="357" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#854d0e">3. Auth &amp; JWT</text>
+    <text x="357" y="58" font-size="7.3" text-anchor="middle" fill="#422006">HS256 + timingSafe</text>
+    <text x="357" y="70" font-size="7.3" text-anchor="middle" fill="#422006">1. Bearer header</text>
+    <text x="357" y="82" font-size="7.3" text-anchor="middle" fill="#422006">2. HttpOnly cookie</text>
+    <text x="357" y="96" font-size="7.1" text-anchor="middle" fill="#713f12">bcrypt Pass + OTP</text>
+
+    <line x1="420" y1="65" x2="438" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#arr5)"/>
+
+    <rect x="440" y="20" width="120" height="90" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="500" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#166534">4. Rate Limits</text>
+    <text x="500" y="58" font-size="7.3" text-anchor="middle" fill="#14532d">Sliding window</text>
+    <text x="500" y="70" font-size="7.3" text-anchor="middle" fill="#14532d">Fail-closed defaults</text>
+    <text x="500" y="82" font-size="7.3" text-anchor="middle" fill="#14532d">Admin DB tier limits</text>
+    <text x="500" y="96" font-size="7.1" text-anchor="middle" fill="#14532d">60s memory cache</text>
+
+    <line x1="560" y1="65" x2="578" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#arr5)"/>
+
+    <rect x="580" y="20" width="114" height="90" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="637" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#1e40af">5. Data Safety</text>
+    <text x="637" y="58" font-size="7.3" text-anchor="middle" fill="#1e3a8a">Zod validation</text>
+    <text x="637" y="70" font-size="7.3" text-anchor="middle" fill="#1e3a8a">DOMPurify XSS</text>
+    <text x="637" y="82" font-size="7.3" text-anchor="middle" fill="#1e3a8a">SSRF URL blocker</text>
+    <text x="637" y="96" font-size="7.1" text-anchor="middle" fill="#1e3a8a">HMAC webhooks</text>
+
+    <line x1="694" y1="65" x2="710" y2="65" stroke="#475569" stroke-width="1.4" marker-end="url(#arr5)"/>
+
+    <rect x="712" y="20" width="96" height="90" rx="7" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="760" y="42" font-size="8.6" text-anchor="middle" font-weight="700" fill="#5b21b6">6. AI Safety</text>
+    <text x="760" y="58" font-size="7.2" text-anchor="middle" fill="#3b0764">PII redaction</text>
+    <text x="760" y="70" font-size="7.2" text-anchor="middle" fill="#3b0764">Anti-leak suffix</text>
+    <text x="760" y="82" font-size="7.2" text-anchor="middle" fill="#3b0764">Usage metering</text>
+    <text x="760" y="96" font-size="7.1" text-anchor="middle" fill="#4c1d95">CRON_SECRET</text>
+  </svg>
+  <div class="diagram-caption">Diagram 6 — 6-Layer Security &amp; Defense-in-Depth Pipeline</div>
+</div>
+
+<!-- ==================== TOPIC 11: CI/CD & DEPLOYMENT ==================== -->
+<h2 class="section-title" style="margin-top:10px;"><span class="sec-num">11</span> CI/CD &amp; Production Deployment Pipeline</h2>
+<div class="diagram-box">
+  <svg viewBox="0 0 820 112" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+      </marker>
+    </defs>
+    <rect x="14" y="20" width="128" height="72" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.3"/>
+    <text x="78" y="44" font-size="8.8" text-anchor="middle" font-weight="700" fill="#0f172a">Developer Push</text>
+    <text x="78" y="59" font-size="7.5" text-anchor="middle" fill="#475569">git push origin main</text>
+    <text x="78" y="73" font-size="7.2" text-anchor="middle" fill="#64748b">No secrets / .pyc</text>
+
+    <line x1="142" y1="56" x2="170" y2="56" stroke="#334155" stroke-width="1.5" marker-end="url(#arr6)"/>
+
+    <rect x="172" y="20" width="176" height="72" rx="7" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.4"/>
+    <text x="260" y="42" font-size="8.8" text-anchor="middle" font-weight="700" fill="#312e81">GitHub Actions CI (ci.yml)</text>
+    <text x="260" y="57" font-size="7.5" text-anchor="middle" fill="#1e293b">1. npm test (52 suites / 420 tests)</text>
+    <text x="260" y="69" font-size="7.5" text-anchor="middle" fill="#1e293b">2. npm run lint (non-blocking)</text>
+    <text x="260" y="81" font-size="7.5" text-anchor="middle" fill="#1e293b">3. npm run build (96 pages + APIs)</text>
+
+    <line x1="348" y1="56" x2="376" y2="56" stroke="#334155" stroke-width="1.5" marker-end="url(#arr6)"/>
+
+    <rect x="378" y="20" width="212" height="72" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+    <text x="484" y="42" font-size="8.8" text-anchor="middle" font-weight="700" fill="#92400e">AWS Amplify (amplify.yml)</text>
+    <text x="484" y="57" font-size="7.5" text-anchor="middle" fill="#78350f">Backend: CDK + ampx pipeline-deploy</text>
+    <text x="484" y="69" font-size="7.5" text-anchor="middle" fill="#78350f">Frontend: Inject .env.production</text>
+    <text x="484" y="81" font-size="7.5" text-anchor="middle" fill="#78350f">Build &amp; publish .next artifacts</text>
+
+    <line x1="590" y1="56" x2="618" y2="56" stroke="#334155" stroke-width="1.5" marker-end="url(#arr6)"/>
+
+    <rect x="620" y="20" width="186" height="72" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
+    <text x="713" y="42" font-size="8.8" text-anchor="middle" font-weight="700" fill="#166534">Production Runtime</text>
+    <text x="713" y="57" font-size="7.5" text-anchor="middle" fill="#14532d">HTTPS Serverless SSR + CDN</text>
+    <text x="713" y="69" font-size="7.5" text-anchor="middle" fill="#14532d">Auto-spawn Python disabled</text>
+    <text x="713" y="81" font-size="7.5" text-anchor="middle" fill="#14532d">WASM -&gt; Sarvam -&gt; SpeechSynth</text>
+  </svg>
+  <div class="diagram-caption">Diagram 7 — Automated Testing, CI/CD &amp; AWS Amplify Production Deployment Pipeline</div>
+</div>
+
+<!-- ==================== TOPIC 12: REAL ENGINEERING OPTIMIZATIONS ==================== -->
+<h2 class="section-title" style="margin-top:12px;"><span class="sec-num">12</span> Real Engineering Challenges Solved (High-Impact Slide)</h2>
+<p>Lecturers strongly value real debugging and performance engineering. Every issue below was diagnosed and fixed in this codebase:</p>
+<table>
+  <thead>
+    <tr><th style="width:22%">Issue / Symptom</th><th style="width:30%">Root Cause</th><th style="width:31%">Fix Implemented</th><th style="width:17%">Result</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>GET /api/todos 401</code> took <strong>4.1s</strong></td>
+      <td>Static top-level <code>mongoose</code>, <code>db.ts</code>, and <code>Todo</code> imports cold-loaded (~2.3–2.6s) before checking auth.</td>
+      <td>Dynamic <code>import()</code> after auth/validation; ObjectId regex check; 1-round-trip <code>find()</code> before rollover write.</td>
+      <td>Fast <code>401</code>; <code>200</code> dropped to ~723ms warm.</td>
+    </tr>
+    <tr>
+      <td><code>GET /api/tts/synthesize 500</code> (<code>path.join</code>)</td>
+      <td>Unconditional <code>turbopack.resolveAlias</code> replaced Node's <code>fs</code>/<code>path</code> with <code>emptyShim.ts</code> on server too.</td>
+      <td>Scoped aliases strictly to <code>{ browser: "./src/utils/emptyShim.ts" }</code> per Next.js 16 docs.</td>
+      <td>All server API routes restored to <code>200</code>.</td>
+    </tr>
+    <tr>
+      <td>Piper WASM <code>initWasm()</code> failed</td>
+      <td><code>@zahid0/piper-tts-web</code> hardcoded outdated <code>1.18.0</code> cdnjs URL while <code>node_modules</code> had <code>1.31.1</code>.</td>
+      <td>Passed matching <code>wasmPaths</code> (<code>onnxruntime-web@1.31.1</code> on jsDelivr) + added CSP allowances.</td>
+      <td>Exact runtime/WASM version match.</td>
+    </tr>
+    <tr>
+      <td>Glitchy UI &amp; frozen controls</td>
+      <td>Main-thread single-threaded WASM + 60 FPS React state updates across 2,300+ lines + 2 WebGL avatars mounted simultaneously.</td>
+      <td>Offloaded Piper to Web Worker; exposed zero-lag <code>liveLipSync</code> ref; throttled UI state; mounted 1 avatar via <code>matchMedia</code>.</td>
+      <td>Smooth controls + 60 FPS lip-sync.</td>
+    </tr>
+    <tr>
+      <td>Duplicate Gemini calls (8.3s + 11.2s)</td>
+      <td>Missing guard in interview mount <code>useEffect</code> under React 19 Strict Mode.</td>
+      <td>Added <code>hasStartedInterviewRef</code> guard + checked audio before prefetching next TTS chunk.</td>
+      <td>1 startup LLM call; halved wasted TTS.</td>
+    </tr>
+    <tr>
+      <td>Python TTS crash + CMD popup</td>
+      <td>Local <code>piper_tts.py</code> shadowed installed <code>piper_tts 1.9.2</code>; Windows <code>detached: true</code> popped CMD; <code>pythonw</code> lacked <code>stdout</code>.</td>
+      <td>Renamed to <code>piper_engine.py</code>, imported <code>piper_tts.config.SynthesisConfig</code>, used <code>detached: false</code> + <code>windowsHide: true</code> + <code>stderr</code> capture.</td>
+      <td>Verified real WAV synth (22.05 kHz).</td>
+    </tr>
+    <tr>
+      <td>Slow login &amp; long pause at <code>.</code></td>
+      <td>Fresh Gmail SMTP handshake per login; splitting TTS on every period caused 1s+ stop-start gaps.</td>
+      <td>Pooled Nodemailer transport + validate/rate-limit before DB; chunked text to ~240 chars + trimmed dead trailing silence.</td>
+      <td>Faster OTP email &amp; natural speech flow.</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ==================== TOPIC 13: NLP, STT, TTS & LIP-SYNC DEEP DIVE ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">13</span> Deep Dive: How NLP, Speech-to-Text, Text-to-Speech &amp; 3D Lip-Sync Work</h2>
+<p>These four internals are the most frequently questioned topics in AI/Web project vivas. Below is the exact implementation truth for <strong>ProInterview</strong> — clearly separating built-in code from pre-trained models and external APIs.</p>
+
+<h3>A. Does Rule-Based NLP Use Gemini API or Built-in Code? (Which Model / Library?)</h3>
+<div class="card teal">
+  <div class="card-title">Direct Viva Answer</div>
+  <strong>Built-in pure TypeScript code only — NO Gemini API, NO machine-learning model, and NO external NLP library (like NLTK/spaCy/TensorFlow).</strong> It uses native JavaScript/TypeScript regular expressions (<code>RegExp</code>), string normalization, keyword dictionaries, tokenizers, and deterministic math formulas.
+</div>
+
+<table>
+  <thead>
+    <tr><th style="width:26%">NLP Task in ProInterview</th><th style="width:21%">Built-in vs. API</th><th style="width:24%">Model / Library Used</th><th style="width:29%">Exact Source File</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Filler-word &amp; WPM analysis</strong></td><td>Built-in code (local)</td><td>None (native TS <code>RegExp</code>)</td><td><code>src/utils/voiceCoach.ts</code></td></tr>
+    <tr><td><strong>ATS skill matching &amp; weights</strong></td><td>Built-in code (local)</td><td>None (tokenizers + dictionaries)</td><td><code>src/utils/atsEngine.ts</code>, <code>tokenMatching.ts</code></td></tr>
+    <tr><td><strong>Domain / topic classification</strong></td><td>Built-in code (local)</td><td>None (regex keyword sets)</td><td><code>src/utils/topicClassifier.ts</code>, <code>domainClassifier.ts</code></td></tr>
+    <tr><td><strong>PII redaction before LLM</strong></td><td>Built-in code (local)</td><td>None (email/phone regex rules)</td><td><code>src/utils/pii.ts</code></td></tr>
+    <tr><td><strong>UI glitch complaint detection</strong></td><td>Built-in code (local)</td><td>None (intent keyword rules)</td><td><code>src/utils/interviewIssueDetector.ts</code></td></tr>
+    <tr><td><strong>PDF/DOCX resume section parser</strong></td><td>Built-in code (local)</td><td><code>pdf-parse</code> + custom heuristics</td><td><code>src/utils/resumeParser/*</code></td></tr>
+    <tr><td><strong>English text → lip visemes</strong></td><td>Built-in code (local)</td><td>None (digraph + silent-<code>e</code> rules)</td><td><code>src/utils/lipSync.ts</code></td></tr>
+    <tr><td><strong>Adaptive Q&amp;A, grading, rewrites</strong></td><td>External AI API</td><td><strong>Google Gemini</strong> (<code>gemini-3-flash-preview</code>) / <strong>Sarvam AI</strong></td><td><code>src/utils/gemini.ts</code>, <code>/api/interviewer</code></td></tr>
+  </tbody>
+</table>
+
+<h3>B. How Speech-to-Text (STT) &amp; Text-to-Speech (TTS) Actually Work</h3>
+<div class="diagram-box">
+  <svg viewBox="0 0 820 154" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+    <defs>
+      <marker id="arr7" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+      </marker>
+    </defs>
+    <!-- Row 1: STT -->
+    <text x="16" y="18" font-size="8.6" font-weight="700" fill="#0c4a6e">SPEECH-TO-TEXT (STT) — Candidate Voice -&gt; Transcript</text>
+    <rect x="16" y="25" width="142" height="38" rx="6" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.3"/>
+    <text x="87" y="42" font-size="7.8" text-anchor="middle" font-weight="700" fill="#0c4a6e">1. Mic Capture</text>
+    <text x="87" y="54" font-size="7" text-anchor="middle" fill="#334155">Analog -&gt; PCM audio</text>
+    <line x1="158" y1="44" x2="178" y2="44" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="180" y="25" width="194" height="38" rx="6" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.3"/>
+    <text x="277" y="42" font-size="7.8" text-anchor="middle" font-weight="700" fill="#0c4a6e">2. Web Speech API Engine</text>
+    <text x="277" y="54" font-size="7" text-anchor="middle" fill="#334155">Browser cloud acoustic + language model</text>
+    <line x1="374" y1="44" x2="394" y2="44" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="396" y="25" width="186" height="38" rx="6" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.3"/>
+    <text x="489" y="42" font-size="7.8" text-anchor="middle" font-weight="700" fill="#0c4a6e">3. Finalized Text Event</text>
+    <text x="489" y="54" font-size="7" text-anchor="middle" fill="#334155">onresult (isFinal) + auto-restart</text>
+    <line x1="582" y1="44" x2="602" y2="44" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="604" y="25" width="200" height="38" rx="6" fill="#0284c7"/>
+    <text x="704" y="42" font-size="7.8" text-anchor="middle" font-weight="700" fill="#fff">4. Voice Coach + LLM</text>
+    <text x="704" y="54" font-size="7" text-anchor="middle" fill="#e0f2fe">Rule-based WPM/fillers -&gt; Gemini</text>
+
+    <!-- Row 2: TTS -->
+    <text x="16" y="88" font-size="8.6" font-weight="700" fill="#5b21b6">TEXT-TO-SPEECH (TTS) — AI Text -&gt; 22.05 kHz Neural WAV Audio (Piper + ONNX)</text>
+    <rect x="16" y="95" width="136" height="44" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="84" y="113" font-size="7.8" text-anchor="middle" font-weight="700" fill="#5b21b6">1. Clean &amp; Chunk</text>
+    <text x="84" y="126" font-size="6.9" text-anchor="middle" fill="#334155">Strip tags, group ~240ch</text>
+    <line x1="152" y1="117" x2="170" y2="117" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="172" y="95" width="170" height="44" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="257" y="113" font-size="7.8" text-anchor="middle" font-weight="700" fill="#5b21b6">2. Phonemizer (espeak-ng)</text>
+    <text x="257" y="126" font-size="6.9" text-anchor="middle" fill="#334155">"Hello" -&gt; phoneme IDs []</text>
+    <line x1="342" y1="117" x2="360" y2="117" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="362" y="95" width="184" height="44" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="454" y="113" font-size="7.8" text-anchor="middle" font-weight="700" fill="#5b21b6">3. Neural ONNX Model</text>
+    <text x="454" y="126" font-size="6.9" text-anchor="middle" fill="#334155">en_US-lessac-medium.onnx</text>
+    <line x1="546" y1="117" x2="564" y2="117" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="566" y="95" width="118" height="44" rx="6" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="625" y="113" font-size="7.8" text-anchor="middle" font-weight="700" fill="#5b21b6">4. PCM -&gt; WAV</text>
+    <text x="625" y="126" font-size="6.9" text-anchor="middle" fill="#334155">22.05kHz 16-bit mono</text>
+    <line x1="684" y1="117" x2="702" y2="117" stroke="#334155" stroke-width="1.3" marker-end="url(#arr7)"/>
+
+    <rect x="704" y="95" width="100" height="44" rx="6" fill="#7c3aed"/>
+    <text x="754" y="113" font-size="7.8" text-anchor="middle" font-weight="700" fill="#fff">5. Play + Sync</text>
+    <text x="754" y="126" font-size="6.9" text-anchor="middle" fill="#f3e8ff">Web Audio API</text>
+  </svg>
+  <div class="diagram-caption">Diagram 8 — End-to-End Mechanics of Speech-to-Text (STT) and Neural Text-to-Speech (TTS)</div>
+</div>
+
+<h3>C. How Voice &amp; 3D Avatar Lip-Sync Works (6 Exact Steps)</h3>
+<div class="two-col">
+  <div class="card">
+    <div class="card-title">Steps 1–3: Audio Analysis &amp; Word Alignment</div>
+    <ol style="margin:2px 0; padding-left:16px; font-size:7.6pt;">
+      <li><strong>Decode WAV:</strong> <code>AudioContext.decodeAudioData()</code> converts the Base64 WAV into raw floating-point audio samples (PCM).</li>
+      <li><strong>Measure 15ms RMS Envelope:</strong> <code>buildAudioSyncedVisemes()</code> computes Root-Mean-Square volume across every 15ms slice to trim leading/trailing silence and detect real mid-sentence pauses.</li>
+      <li><strong>Weighted Digraph Mapping:</strong> <code>wordToVisemes()</code> maps English digraphs (<code>sh/ch/th</code>→<code>ch</code>, <code>ph</code>→<code>fv</code>, <code>oo/ou</code>→<code>oo</code>, <code>ee/ea</code>→<code>ee</code>, <code>m/b/p</code>→<code>mbp</code>) and distributes word time proportionally to syllable count + punctuation pauses.</li>
+    </ol>
+  </div>
+  <div class="card purple">
+    <div class="card-title">Steps 4–6: Real-Time 60 FPS Mouth Animation</div>
+    <ol style="margin:2px 0; padding-left:16px; font-size:7.6pt;">
+      <li><strong>Silence Gating &amp; Clock Sync:</strong> On each animation frame, <code>elapsed = ctx.currentTime - startTime</code> looks up the active cue via <strong>binary search</strong>; quiet frames (<code>energy &lt; 0.06</code>) force the mouth to <code>"sil"</code>.</li>
+      <li><strong>Zero-Lag Ref (No React Delay):</strong> Updates write directly to mutable <code>avatarAudioService.liveLipSync</code> (<code>{ active, viseme, intensity, energy }</code>) — bypassing React <code>setState</code> throttling.</li>
+      <li><strong>Three.js ARKit Blendshapes:</strong> <code>RealisticHumanRenderer</code> reads <code>liveLipSync</code> at 60 FPS and drives <code>jawOpen</code>, <code>mouthPucker</code>, <code>mouthFunnel</code>, <code>mouthSmile</code>, and <code>mouthUpperUp/LowerDown</code> using frame-rate-independent exponential damping (<code>1 - e^(-rate * delta)</code>).</li>
+    </ol>
+  </div>
+</div>
+
+<div class="card amber">
+  <div class="card-title">Fallback Lip-Sync Path (When Using Browser <code>window.speechSynthesis</code>)</div>
+  When neural WAV audio is unavailable, <code>useAvatarSpeech.ts</code> hooks <code>utterance.onboundary</code> (<code>word</code> events + <code>charIndex</code>) to read the exact word currently being spoken, converts it via <code>wordToVisemes()</code>, and drives the same <code>liveLipSync</code> ref directly (with a gentle fallback timer only for browsers/voices that don't emit <code>onboundary</code> events).
+</div>
+
+<!-- ==================== TOPIC 14 & 15 ==================== -->
+<div class="page-break"></div>
+<h2 class="section-title"><span class="sec-num">14</span> Recommended 4-Minute Live Demo Script</h2>
+<ol style="font-size:7.2pt; line-height:1.22; margin:2px 0 4px 0;">
+  <li><strong>0:00–0:40 — Home &amp; Auth (<code>/login</code> → <code>/</code>):</strong> Highlight email OTP + Google OAuth, multi-tab session isolation, and the daily priority To-Do widget (automatic date rollover &amp; priority ordering).</li>
+  <li><strong>0:40–1:15 — Setup &amp; Pre-Analysis (<code>/setup</code>):</strong> Upload a PDF resume (parsed server-side with <code>pdf-parse</code>), choose company/role/difficulty, and mention background <code>router.prefetch("/interview")</code> and optional portfolio ZIP grading.</li>
+  <li><strong>1:15–2:50 — Live Interview Room (<code>/interview</code>):</strong>
+    <ul>
+      <li>Wait for the opening AI question — show the <strong>3D WebGL avatar speaking with real-time per-word lip-sync</strong>.</li>
+      <li>Open DevTools Console briefly to show <code>window.crossOriginIsolated === true</code> (multi-threaded WASM enabled safely only on <code>/interview</code>).</li>
+      <li>Answer via <strong>mic</strong> (or text) to show <strong>Voice Coach</strong> metrics (WPM, pauses, score).</li>
+      <li>Showcase <strong>Tag Interception</strong> by switching into <code>[MODE:CODE]</code> (live editor + <code>/api/run-code</code>) or <code>[MODE:DRAW]</code> (system design architecture whiteboard).</li>
+    </ul>
+  </li>
+  <li><strong>2:50–3:30 — End Session &amp; Scorecard:</strong> Click End Call → show the deterministic weighted score (<code>35% portfolio + 65% interview</code>), markdown STAR feedback (<code>marked</code> + <code>DOMPurify</code>), and cloud sync.</li>
+  <li><strong>3:30–4:00 — Ecosystem Flash:</strong> Briefly show <code>/ats-match</code>, <code>/coaches</code> (Razorpay marketplace), and <code>/admin</code> (dynamic tier rate limits &amp; lab toggles).</li>
+</ol>
+
+<h2 class="section-title" style="margin-top:5px;"><span class="sec-num">15</span> Likely Lecturer Viva Questions &amp; Model Answers (18 Q&amp;A)</h2>
+<table class="viva-tbl" style="font-size:6.45pt; line-height:1.15; margin:2px 0 4px 0;">
+  <thead>
+    <tr><th style="width:31%">Expected Question</th><th style="width:69%">Concise, High-Confidence Answer</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>1. Why MongoDB instead of SQL (PostgreSQL/MySQL)?</strong></td><td>Interview outputs (transcripts, parsed resumes, scorecards, whiteboard shapes, dynamic roadmaps) are nested, variable-schema JSON documents. MongoDB Atlas + Mongoose matches TypeScript objects naturally and allows fast iteration across 21 collections with indexes and atomic updates.</td></tr>
+    <tr><td><strong>2. Why build your own Piper TTS engine instead of using Google/ElevenLabs TTS?</strong></td><td>Zero per-character cost, consistent neural quality (unlike robotic browser <code>speechSynthesis</code>), offline/OPFS privacy, and direct access to raw PCM samples for waveform-accurate 3D lip-sync.</td></tr>
+    <tr><td><strong>3. Explain the difference between ONNX and WebAssembly (WASM).</strong></td><td>ONNX is the open <em>AI model format</em> (<code>en_US-lessac-medium.onnx</code>) and inference graph engine; WebAssembly is the <em>sandboxed browser runtime</em> that executes ONNX Runtime C++ code at near-native speed inside a Web Worker.</td></tr>
+    <tr><td><strong>4. Why FastAPI instead of Flask or Django?</strong></td><td>The Python TTS service is a tiny, stateless async microservice. FastAPI offers native ASGI concurrency (with Uvicorn), automatic Pydantic request/response validation, and OpenAPI docs (<code>/docs</code>) without Django's heavy ORM/admin overhead.</td></tr>
+    <tr><td><strong>5. Why is Next.js better than separate React + Express servers here?</strong></td><td>One monolith eliminates CORS configuration, shares TypeScript types between frontend and 101 API routes, deploys atomically to AWS Amplify, and supports route-level code splitting plus <code>serverExternalPackages</code>.</td></tr>
+    <tr><td><strong>6. What happens if a user opens two different accounts in two browser tabs?</strong></td><td><code>tabSession.ts</code> assigns each tab a unique ID in <code>window.name</code>, uses <code>BroadcastChannel</code> to detect duplicated tabs and purge cloned auth keys, and sends tab-scoped <code>Authorization: Bearer</code> tokens that take priority over shared cookies.</td></tr>
+    <tr><td><strong>7. Why didn't you enable COOP/COEP globally?</strong></td><td><code>COOP: same-origin</code> breaks Google OAuth popups (<code>window.opener</code>) on <code>/login</code>, and <code>COEP</code> can block Razorpay checkout and Daily.co/Tavus iframes. Scoping <code>COOP: same-origin</code> + <code>COEP: credentialless</code> strictly to <code>/interview</code> enables <code>SharedArrayBuffer</code> safely.</td></tr>
+    <tr><td><strong>8. How do you prevent prompt injection &amp; XSS?</strong></td><td>Inputs are sanitized, PII is redacted before reaching Gemini (<code>redactPii</code>), system prompts end with <code>ANTI_LEAK_SUFFIX</code>, all rendered AI markdown passes through <code>DOMPurify.sanitize()</code>, and strict CSP headers restrict origins.</td></tr>
+    <tr><td><strong>9. Why does Web Speech API sometimes throw a "network" error?</strong></td><td>Chrome/Edge's <code>SpeechRecognition</code> streams audio to Google's cloud servers. Browsers without Google's speech key (Brave/Chromium) or strict firewalls return <code>"network"</code>. Our roadmap adds a <code>MediaRecorder</code> → backend transcription fallback for universal browser support.</td></tr>
+    <tr><td><strong>10. How do you ensure reliability when external APIs fail?</strong></td><td>Every integration degrades gracefully: Piper WASM → Python <code>:8001</code> → HumanAI <code>:8000</code> → Sarvam Cloud → <code>speechSynthesis</code>; Adzuna → curated India jobs; S3 → MongoDB fallback; Community DB → in-memory store; Gemini key rotation + fallback.</td></tr>
+    <tr><td><strong>11. How did you handle cold-start latency?</strong></td><td>Dynamic <code>import()</code> for <code>mongoose</code>/DB after auth checks, 1-round-trip Atlas reads, <code>router.prefetch("/interview")</code>, <code>next/dynamic</code> lazy splitting of Three.js/modals, capping WebGL <code>pixelRatio</code> at <code>1.5</code>, and pooled Nodemailer SMTP.</td></tr>
+    <tr><td><strong>12. How is the codebase tested and verified?</strong></td><td>52 Vitest test suites (420 tests covering auth, RBAC, rate limits, PII, prompt guards, lip-sync, resume parsing, S3, security headers, and offline healing), strict <code>tsc --noEmit</code>, ESLint 9, and GitHub Actions CI running on every push to <code>main</code>.</td></tr>
+    <tr><td><strong>13. Does your rule-based NLP use Gemini API or built-in code?</strong></td><td>Purely <strong>built-in TypeScript code</strong> — no Gemini API, no ML model, and no NLTK/spaCy library. It runs native <code>RegExp</code>, tokenizers, keyword dictionaries, and weighted math in &lt;1 ms for free.</td></tr>
+    <tr><td><strong>14. Which AI/ML models are actually used across the whole app?</strong></td><td>Only two core pre-trained model families: <strong>Google Gemini (<code>gemini-3-flash-preview</code>)</strong> (plus optional Sarvam AI) for LLM reasoning, and <strong>Piper <code>en_US-lessac-medium.onnx</code></strong> for neural Text-to-Speech. Nothing was trained from scratch.</td></tr>
+    <tr><td><strong>15. How does Natural Language Processing (NLP) work in your app?</strong></td><td>Two layers: (1) <em>Rule-based NLP</em> (normalize → tokenize/regex match → score/classify) for fillers, ATS skills, PII, domain routing, and visemes; (2) <em>Transformer LLM</em> (Gemini API) for semantic understanding, follow-up questions, code review, and STAR feedback.</td></tr>
+    <tr><td><strong>16. How does Speech-to-Text (STT) work when the candidate speaks?</strong></td><td>The browser's Web Speech API (<code>SpeechRecognition</code>) captures mic audio and runs an acoustic + language model on the browser vendor's cloud service, returning finalized text via <code>onresult</code>, which feeds <code>VoiceCoach</code> and Gemini.</td></tr>
+    <tr><td><strong>17. How does Text-to-Speech (TTS) convert AI text into speech?</strong></td><td>AI text is stripped of protocol tags, chunked (~240 chars), converted into phoneme IDs by <code>espeak-ng</code> (<code>piper_phonemize.wasm</code>), fed into the <code>en_US-lessac-medium.onnx</code> neural model via ONNX Runtime, and wrapped into a 22.05 kHz 16-bit mono WAV.</td></tr>
+    <tr><td><strong>18. How do the 3D avatar's lips stay synced with the voice?</strong></td><td>We decode the WAV into PCM, detect real silences every 15ms via RMS energy, align digraph-aware visemes by word/syllable weight, look up the active cue with binary search against <code>AudioContext.currentTime</code>, and write to a zero-lag <code>liveLipSync</code> ref read at 60 FPS by Three.js ARKit morph targets.</td></tr>
+  </tbody>
+</table>
+
+<div class="card slate" style="margin-top:4px; padding:4px 8px;">
+  <div class="card-title" style="font-size:7.8pt; margin-bottom:2px;">Future Enhancements (Closing Slide)</div>
+  <ul style="font-size:6.9pt; line-height:1.2; margin:1px 0;">
+    <li><strong>Universal Speech-to-Text fallback:</strong> Record audio via <code>MediaRecorder</code> and transcribe via Gemini/Sarvam so mic input works identically in Brave, Firefox, Safari, and restricted networks.</li>
+    <li><strong>Local WASM self-hosting:</strong> Bundle <code>onnxruntime-web</code> assets directly under <code>public/</code> to remove CDN latency/dependency on first interview load.</li>
+    <li><strong>Distributed rate limiting &amp; Redis caching:</strong> Upgrade in-memory sliding-window buckets to Redis for multi-instance horizontal scaling.</li>
+    <li><strong>End-to-end Playwright CI suite:</strong> Automate login → setup → live interview → scorecard verification against a staging MongoDB instance.</li>
+  </ul>
+</div>
+
+</body>
+</html>
