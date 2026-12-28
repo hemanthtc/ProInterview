@@ -290,7 +290,15 @@ export default function CommunityPage() {
             }
             if (!res.ok) return;
             const data = await res.json();
-            setOnline(data.users || []);
+            const list: OnlineUser[] = Array.isArray(data.online)
+                ? data.online
+                : Array.isArray(data.users)
+                ? data.users
+                : [];
+            setOnline(list);
+            if (data.me?.publicId) {
+                setMePublicId((prev) => prev || data.me.publicId);
+            }
         } catch {
             /* ignore */
         }
@@ -1135,9 +1143,6 @@ export default function CommunityPage() {
                             <Circle className="w-2 h-2 fill-emerald-500 text-emerald-500" /> Online · {online.length}
                         </p>
                         <div className="space-y-1">
-                            {online.length === 0 && (
-                                <p className={`text-xs px-1 py-2 ${isLight ? "text-slate-400" : "text-white/35"}`}>No one else here yet.</p>
-                            )}
                             {online.map((u) => {
                                 const isMe = Boolean(u.isSelf) || u.publicId === mePublicId;
                                 return (
@@ -1165,6 +1170,9 @@ export default function CommunityPage() {
                                     </button>
                                 );
                             })}
+                            {online.filter((u) => !(Boolean(u.isSelf) || u.publicId === mePublicId)).length === 0 && (
+                                <p className={`text-xs px-1 py-2 ${isLight ? "text-slate-400" : "text-white/35"}`}>No one else here yet.</p>
+                            )}
                         </div>
                     </div>
                 </aside>

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { NextRequest } from "next/server";
 import {
     dmSlug,
     sanitizeChatBody,
@@ -83,5 +84,90 @@ describe("community memory authz", () => {
         memPostMessage({ roomSlug: slug, senderId: "a@x.com", senderName: "A", body: "secret" });
         expect(memGetMessages(slug)).toHaveLength(1);
         expect(memCanAccessRoom(slug, "c@x.com")).toBe(false);
+    });
+});
+
+describe("community presence API", () => {
+    beforeEach(() => {
+        memResetForTests();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.doUnmock("../src/utils/auth");
+        vi.doUnmock("../src/utils/db");
+        vi.doUnmock("../src/models/User");
+        vi.doUnmock("../src/models/CommunityPresence");
+    });
+
+    it("returns online members, count, and othersCount from MongoDB without leaking emails", async () => {
+        vi.resetModules();
+        const meId = presencePublicId("alice@example.com");
+        const peerId = presencePublicId("bob@example.com");
+
+        vi.doMock("../src/utils/auth", () => ({
+            getVerifiedSession: vi.fn(async () => ({ identifier: "alice@example.com" })),
+        }));
+        vi.doMock("../src/utils/db", () => ({ default: vi.fn(async () => {}) }));
+        vi.doMock("../src/models/User", () => ({
+            default: {
+                findOne: () => ({ select: () => ({ lean: async () => ({ displayName: "Alice" }) }) }),
+            },
+        }));
+        vi.doMock("../src/models/CommunityPresence", () => ({
+            default: {
+                findOneAndUpdate: vi.fn(async () => ({})),
+                find: () => ({
+                    select: () => ({
+                        sort: () => ({
+                            lean: async () => [
+                                { publicId: meId, displayName: "Alice", roomSlug: "general" },
+                                { publicId: peerId, displayName: "Bob", roomSlug: "general" },
+                            ],
+                        }),
+                    }),
+                }),
+            },
+        }));
+
+        const { GET } = await import("../src/app/api/community/presence/route");
+        const res = await GET(new NextRequest("http://localhost:3000/api/community/presence"));
+        expect(res.status).toBe(200);
+        const data = await res.json();
+
+        expect(data.count).toBe(2);
+        expect(data.othersCount).toBe(1);
+        expect(data.me).toEqual({ publicId: meId, displayName: "Alice" });
+        expect(data.online).toHaveLength(2);
+        expect(data.online.find((u: { publicId: string }) => u.publicId === meId)?.isSelf).toBe(true);
+        expect(data.online.find((u: { publicId: string }) => u.publicId === peerId)?.isSelf).toBe(false);
+        expect(JSON.stringify(data)).not.toContain("alice@example.com");
+        expect(JSON.stringify(data)).not.toContain("bob@example.com");
+    });
+
+    it("falls back cleanly to in-memory presence when MongoDB is unavailable", async () => {
+        vi.resetModules();
+        const bobPublicId = presencePublicId("bob@example.com");
+        memTouchPresence({ identifier: "bob@example.com", displayName: "Bob", lastSeen: Date.now() }, bobPublicId);
+
+        vi.doMock("../src/utils/auth", () => ({
+            getVerifiedSession: vi.fn(async () => ({ identifier: "alice@example.com" })),
+        }));
+        vi.doMock("../src/utils/db", () => ({
+            default: vi.fn(async () => {
+                throw new Error("DB offline");
+            }),
+        }));
+        vi.doMock("../src/models/User", () => ({ default: {} }));
+        vi.doMock("../src/models/CommunityPresence", () => ({ default: {} }));
+
+        const { GET } = await import("../src/app/api/community/presence/route");
+        const res = await GET(new NextRequest("http://localhost:3000/api/community/presence"));
+        expect(res.status).toBe(200);
+        const data = await res.json();
+
+        expect(data.count).toBe(2);
+        expect(data.othersCount).toBe(1);
+        expect(data.online.some((u: { displayName: string }) => u.displayName === "Bob")).toBe(true);
     });
 });

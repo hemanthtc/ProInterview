@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/utils/db";
 import CommunityRoom from "@/models/CommunityRoom";
+import CommunityPresence from "@/models/CommunityPresence";
 import { getVerifiedSession } from "@/utils/auth";
 import {
     DEFAULT_COMMUNITY_CHANNELS,
@@ -139,7 +140,20 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "peerPublicId is required" }, { status: 400 });
         }
 
-        const peer = memResolvePublicId(peerPublicId);
+        let peer = memResolvePublicId(peerPublicId);
+        if (!peer) {
+            try {
+                await connectDB();
+                const presenceDoc = await CommunityPresence.findOne({ publicId: peerPublicId })
+                    .select("identifier")
+                    .lean();
+                if (presenceDoc?.identifier) {
+                    peer = presenceDoc.identifier.trim().toLowerCase();
+                }
+            } catch {
+                /* ignore */
+            }
+        }
         if (!peer) {
             return NextResponse.json(
                 { error: "That student is offline or unknown. Ask them to open Community first." },
