@@ -121,7 +121,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         renderer.setSize(width, height);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.05;
+        renderer.toneMappingExposure = 0.92;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         container.innerHTML = "";
         container.appendChild(renderer.domElement);
@@ -132,20 +132,20 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         const roomEnv = new RoomEnvironment();
         scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
 
-        // 4. Portrait Studio Lights (Key, Fill, Rim)
-        const keyLight = new THREE.DirectionalLight(0xfff3e0, 2.6);
-        keyLight.position.set(1.4, 1.6, 2.2);
+        // 4. Soft Natural Portrait Studio Lights (Key angled slightly for gentle nose/cheek depth)
+        const keyLight = new THREE.DirectionalLight(0xfff6ec, 1.7);
+        keyLight.position.set(2.0, 1.7, 2.0);
         scene.add(keyLight);
 
-        const fillLight = new THREE.DirectionalLight(0xa5b4fc, 1.2);
+        const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.85);
         fillLight.position.set(-1.8, 0.6, 1.4);
         scene.add(fillLight);
 
-        const rimLight = new THREE.DirectionalLight(0x38bdf8, 2.8);
+        const rimLight = new THREE.DirectionalLight(0xdbeafe, 1.0);
         rimLight.position.set(0, 2.2, -1.8);
         scene.add(rimLight);
 
-        const ambientLight = new THREE.AmbientLight(0x334155, 0.6);
+        const ambientLight = new THREE.AmbientLight(0xfff7ed, 0.55);
         scene.add(ambientLight);
 
         // 5. Interactive Orbit Controls
@@ -172,9 +172,9 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         // Texture Loader for Diffuse Maps
         const textureLoader = new THREE.TextureLoader();
 
-        // 1. Head Diffuse Texture (Naturally arched dark espresso eyebrows, Cupid's bow lips, cheek warmth, and eyelid contours)
+        // 1. Head Diffuse Texture (cache-busted for clean waterline + shifted upper lash line)
         const faceTexture = textureLoader.load(
-            "/models/facecap_diffuse.jpeg",
+            "/models/facecap_diffuse.jpeg?v=4",
             (tex) => {
                 tex.generateMipmaps = true;
                 tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -184,7 +184,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             undefined,
             () => {
                 // Fallback to PNG if JPEG is unavailable
-                textureLoader.load("/models/facecap_diffuse.png", (fallbackTex) => {
+                textureLoader.load("/models/facecap_diffuse.png?v=4", (fallbackTex) => {
                     fallbackTex.flipY = false;
                     fallbackTex.colorSpace = THREE.SRGBColorSpace;
                     fallbackTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -203,34 +203,37 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         faceTexture.repeat.set(0.000238723238, 0.000239208952);
         faceTexture.offset.set(0.00724834995, 0.0100790262);
 
-        // Lifelike human complexion with diffuse map preserving eyebrows and facial contours
+        // Lifelike matte-natural human skin (avoids chalky highlights and plastic sheen)
         const skinMat = new THREE.MeshStandardMaterial({
             map: faceTexture,
             color: 0xffffff,
-            roughness: 0.58,
-            metalness: 0.01,
-            envMapIntensity: 0.90,
+            roughness: 0.74,
+            metalness: 0.0,
+            envMapIntensity: 0.42,
         });
 
-        // 2. Eye texture — loaded but UV transform will be read from GLB's original eye material
-        const eyeTextureUrl = "/models/eye_diffuse.jpeg";
-        const eyeTextureFallbackUrl = "/models/eye_diffuse.png";
+        // 2. Eye texture — restored original iris texture
+        const eyeTextureUrl = "/models/eye_diffuse.jpeg?v=6";
+        const eyeTextureFallbackUrl = "/models/eye_diffuse.png?v=6";
 
         const eyeMatProps = {
-            color: new THREE.Color(0xfbf9f6),  // Warm natural cornea/sclera tone
-            roughness: 0.22,                   // Organic wet tissue smoothness
+            color: new THREE.Color(0xf7f5f2),  // Soft natural cornea/sclera tone
+            roughness: 0.24,                   // Organic wet tissue smoothness
             metalness: 0.0,
-            envMapIntensity: 0.28,             // Subtle, warm ambient reflection (eliminates light-blue glare)
-            clearcoat: 0.35,                   // Natural wet tear-film specular highlight
-            clearcoatRoughness: 0.14,          // Soft natural corneal glint
+            envMapIntensity: 0.24,             // Subtle ambient reflection
+            clearcoat: 0.28,                   // Soft natural tear-film specular highlight
+            clearcoatRoughness: 0.16,          // Soft natural corneal glint
         };
 
-        // 3. Bright clean dental enamel pearl white
+        // 3. Natural dental enamel ivory-white (low emissive so closed lips stay sealed without white glow)
         const teethMat = new THREE.MeshStandardMaterial({
-            color: 0xfcfbfa,
-            roughness: 0.15,
+            color: 0xf2f0eb,
+            emissive: 0xe8e4dc,
+            emissiveIntensity: 0.03,
+            roughness: 0.28,
             metalness: 0.0,
-            envMapIntensity: 1.0,
+            envMapIntensity: 0.30,
+            side: THREE.DoubleSide,
         });
 
         let ktx2Loader: KTX2Loader | null = null;
@@ -252,13 +255,16 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                 root.traverse((child) => {
                     if ((child as THREE.Mesh).isMesh) {
                         const mesh = child as THREE.Mesh;
+                        const grandParentName = (child.parent?.parent?.name || "").toLowerCase();
                         const parentName = (child.parent?.name || "").toLowerCase();
                         const childName = (child.name || "").toLowerCase();
-                        const allNames = `${childName} ${parentName}`;
+                        const allNames = `${childName} ${parentName} ${grandParentName}`;
 
                         const dict = mesh.morphTargetDictionary;
                         const dictCount = dict ? Object.keys(dict).length : 0;
-                        if (dict && mesh.morphTargetInfluences && dictCount > 0) {
+                        if (allNames.includes("teeth")) {
+                            mesh.material = teethMat;
+                        } else if (dict && mesh.morphTargetInfluences && dictCount > 0) {
                             // Only select the face mesh with the largest non-empty morph target dictionary
                             // so auxiliary meshes can never accidentally replace the 52-target facecap mesh.
                             if (dictCount > morphTargetCount) {
@@ -320,8 +326,6 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                                 map: eyeTex,
                                 ...eyeMatProps,
                             });
-                        } else if (allNames.includes("teeth")) {
-                            mesh.material = teethMat;
                         }
                     }
                 });
@@ -457,12 +461,15 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                 }
             }
 
-            const restingBlink = 0.07;
+            // Relaxed upper eyelid drape over top of iris + subtle friendly eye squint
+            const restingBlink = 0.16;
             const blinkValue = r.isBlinking
                 ? restingBlink + (1.0 - restingBlink) * Math.sin(r.blinkProgress)
                 : restingBlink;
             setMorph("eyeBlink_L", blinkValue);
             setMorph("eyeBlink_R", blinkValue);
+            setMorph("eyeSquint_L", r.state === "thinking" ? 0.12 : 0.08);
+            setMorph("eyeSquint_R", r.state === "thinking" ? 0.12 : 0.08);
 
             // 7.5 Conversational Brows
             if (r.state === "thinking") {
@@ -568,14 +575,17 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                     ? computeTargetPose(live.nextViseme, Math.max(0, Math.min(1.0, live.nextIntensity ?? 0.65)), energyMod)
                     : currentPose;
 
+            // Friendly relaxed resting pose: subtle warm smile & sealed lips (prevents white slit when silent)
+            const restingSmile = !isSpeakingState && r.state !== "thinking" ? 0.07 : 0;
+            const restingPress = !isSpeakingState || activeViseme === "sil" ? 0.14 : 0;
             const targetJawOpen = THREE.MathUtils.lerp(currentPose.jawOpen, nextPose.jawOpen, blend);
             const targetPucker = THREE.MathUtils.lerp(currentPose.mouthPucker, nextPose.mouthPucker, blend);
-            const targetSmile = THREE.MathUtils.lerp(currentPose.mouthSmile, nextPose.mouthSmile, blend);
+            const targetSmile = Math.max(restingSmile, THREE.MathUtils.lerp(currentPose.mouthSmile, nextPose.mouthSmile, blend));
             const targetFunnel = THREE.MathUtils.lerp(currentPose.mouthFunnel, nextPose.mouthFunnel, blend);
             const targetClose = THREE.MathUtils.lerp(currentPose.mouthClose, nextPose.mouthClose, blend);
             const targetUpperUp = THREE.MathUtils.lerp(currentPose.mouthUpperUp, nextPose.mouthUpperUp, blend);
             const targetLowerDown = THREE.MathUtils.lerp(currentPose.mouthLowerDown, nextPose.mouthLowerDown, blend);
-            const targetPress = THREE.MathUtils.lerp(currentPose.mouthPress, nextPose.mouthPress, blend);
+            const targetPress = Math.max(restingPress, THREE.MathUtils.lerp(currentPose.mouthPress, nextPose.mouthPress, blend));
             const targetStretch = THREE.MathUtils.lerp(currentPose.mouthStretch, nextPose.mouthStretch, blend);
             const targetRollLower = THREE.MathUtils.lerp(currentPose.mouthRollLower, nextPose.mouthRollLower, blend);
             const targetShrugLower = THREE.MathUtils.lerp(currentPose.mouthShrugLower, nextPose.mouthShrugLower, blend);
