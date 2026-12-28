@@ -62,6 +62,10 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             mouthUpperUp_R: 0,
             mouthLowerDown_L: 0,
             mouthLowerDown_R: 0,
+            mouthPress_L: 0,
+            mouthPress_R: 0,
+            mouthStretch_L: 0,
+            mouthStretch_R: 0,
             browInnerUp: 0,
             browDown_L: 0,
             browDown_R: 0,
@@ -161,6 +165,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
 
         let morphMesh: THREE.Mesh | null = null;
         let morphDict: Record<string, number> = {};
+        let morphTargetCount = 0;
 
         // Texture Loader for Diffuse Maps
         const textureLoader = new THREE.TextureLoader();
@@ -249,9 +254,16 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                         const childName = (child.name || "").toLowerCase();
                         const allNames = `${childName} ${parentName}`;
 
-                        if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
-                            morphMesh = mesh;
-                            morphDict = mesh.morphTargetDictionary;
+                        const dict = mesh.morphTargetDictionary;
+                        const dictCount = dict ? Object.keys(dict).length : 0;
+                        if (dict && mesh.morphTargetInfluences && dictCount > 0) {
+                            // Only select the face mesh with the largest non-empty morph target dictionary
+                            // so auxiliary meshes can never accidentally replace the 52-target facecap mesh.
+                            if (dictCount > morphTargetCount) {
+                                morphMesh = mesh;
+                                morphDict = dict;
+                                morphTargetCount = dictCount;
+                            }
                             mesh.material = skinMat;
                         } else if (allNames.includes("eye")) {
                             // Read UV transform from the GLB's original eye material
@@ -343,14 +355,23 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         };
 
         // 7. 60 FPS Render & Animation Loop
-        let animationFrameId: number;
+        let animationFrameId: number | null = null;
+        let isDisposed = false;
         let lastTime = performance.now();
         const startTime = performance.now();
 
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                lastTime = performance.now();
+            }
+        };
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
         const renderLoop = () => {
+            if (isDisposed) return;
             animationFrameId = requestAnimationFrame(renderLoop);
             const now = performance.now();
-            const delta = Math.min(0.1, (now - lastTime) / 1000);
+            const delta = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
             lastTime = now;
             const time = (now - startTime) / 1000;
             const r = animRefs.current;
@@ -468,6 +489,8 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             let targetClose = 0;
             let targetUpperUp = 0;
             let targetLowerDown = 0;
+            let targetPress = 0;
+            let targetStretch = 0;
 
             const live = avatarAudioService.liveLipSync;
             const isSpeakingState = r.state === "speaking" || live.active;
@@ -490,6 +513,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                     case "ee":
                         targetJawOpen = Math.min(0.32, 0.2 * intensity * energyMod);
                         targetSmile = 0.42 * intensity;
+                        targetStretch = 0.26 * intensity;
                         targetUpperUp = 0.16 * intensity;
                         targetLowerDown = 0.08 * intensity;
                         break;
@@ -512,11 +536,13 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                         targetJawOpen = 0.11 * intensity;
                         targetLowerDown = 0.16 * intensity;
                         targetUpperUp = 0.06 * intensity;
+                        targetStretch = 0.16 * intensity;
                         break;
                     case "mbp":
                         targetJawOpen = 0.0;
                         targetClose = 0.0; // Natural resting seal; prevents lower-lip overlap
-                        targetPucker = 0.14 * intensity;
+                        targetPress = 0.32 * intensity;
+                        targetPucker = 0.12 * intensity;
                         break;
                     default:
                         targetJawOpen = Math.min(0.38, 0.28 * intensity * energyMod);
@@ -537,13 +563,17 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             r.weights.mouthUpperUp_R = THREE.MathUtils.lerp(r.weights.mouthUpperUp_R, targetUpperUp, mouthDamp);
             r.weights.mouthLowerDown_L = THREE.MathUtils.lerp(r.weights.mouthLowerDown_L, targetLowerDown, mouthDamp);
             r.weights.mouthLowerDown_R = THREE.MathUtils.lerp(r.weights.mouthLowerDown_R, targetLowerDown, mouthDamp);
+            r.weights.mouthPress_L = THREE.MathUtils.lerp(r.weights.mouthPress_L, targetPress, mouthDamp);
+            r.weights.mouthPress_R = THREE.MathUtils.lerp(r.weights.mouthPress_R, targetPress, mouthDamp);
+            r.weights.mouthStretch_L = THREE.MathUtils.lerp(r.weights.mouthStretch_L, targetStretch, mouthDamp);
+            r.weights.mouthStretch_R = THREE.MathUtils.lerp(r.weights.mouthStretch_R, targetStretch, mouthDamp);
 
             // Anatomical lip collision protection:
             // Prevents mouthClose from pulling lower lip above the resting plane or upper lip
             const maxSafeMouthClose = Math.max(0, (r.weights.jawOpen - 0.2) * 0.4);
             const safeClose = Math.min(r.weights.mouthClose, maxSafeMouthClose);
 
-            // Apply morph targets to the 3D head mesh
+            // Apply morph targets to the 3D head mesh (all verified present in facecap.glb)
             setMorph("jawOpen", r.weights.jawOpen);
             setMorph("mouthPucker", r.weights.mouthPucker);
             setMorph("mouthSmile_L", r.weights.mouthSmile_L);
@@ -554,6 +584,10 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             setMorph("mouthUpperUp_R", r.weights.mouthUpperUp_R);
             setMorph("mouthLowerDown_L", r.weights.mouthLowerDown_L);
             setMorph("mouthLowerDown_R", r.weights.mouthLowerDown_R);
+            setMorph("mouthPress_L", r.weights.mouthPress_L);
+            setMorph("mouthPress_R", r.weights.mouthPress_R);
+            setMorph("mouthStretch_L", r.weights.mouthStretch_L);
+            setMorph("mouthStretch_R", r.weights.mouthStretch_R);
 
             // Update interactive orbit controls
             controls.update();
@@ -577,8 +611,16 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         window.addEventListener("resize", onResize);
 
         return () => {
+            isDisposed = true;
+            document.removeEventListener("visibilitychange", onVisibilityChange);
             window.removeEventListener("resize", onResize);
-            cancelAnimationFrame(animationFrameId);
+            if (animationFrameId !== null) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+            if (morphMesh && morphMesh.morphTargetInfluences) {
+                morphMesh.morphTargetInfluences.fill(0);
+            }
             controls.dispose();
             ktx2Loader?.dispose();
             faceTexture.dispose();

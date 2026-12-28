@@ -153,6 +153,31 @@ async function waitForServerReady(healthUrl: string, maxWaitMs = 2800): Promise<
     return false;
 }
 
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * Validates that an upstream TTS engine returned a non-empty, decodable base64 audio payload.
+ * Prevents malformed or truncated responses from short-circuiting the server fallback chain.
+ */
+function isValidAudioBase64(val: unknown): val is string {
+    if (typeof val !== "string") return false;
+    let cleaned = val.trim();
+    if (!cleaned) return false;
+    const commaIdx = cleaned.indexOf(",");
+    if (cleaned.startsWith("data:") && commaIdx !== -1) {
+        cleaned = cleaned.slice(commaIdx + 1).trim();
+    }
+    cleaned = cleaned.replace(/\s+/g, "");
+    if (!cleaned || cleaned.length % 4 !== 0 || !BASE64_PATTERN.test(cleaned)) {
+        return false;
+    }
+    try {
+        return Buffer.from(cleaned, "base64").byteLength >= 44;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Converts text into phonetically timed visemes for cloud fallbacks.
  */
@@ -233,7 +258,7 @@ export async function POST(req: NextRequest) {
 
             if (res.ok) {
                 const data = await res.json();
-                if (data.audio_base64) {
+                if (isValidAudioBase64(data?.audio_base64)) {
                     return NextResponse.json(data);
                 }
             }
@@ -252,7 +277,7 @@ export async function POST(req: NextRequest) {
                         });
                         if (retryRes.ok) {
                             const data = await retryRes.json();
-                            if (data.audio_base64) {
+                            if (isValidAudioBase64(data?.audio_base64)) {
                                 return NextResponse.json(data);
                             }
                         }
@@ -276,7 +301,7 @@ export async function POST(req: NextRequest) {
 
             if (res8000.ok) {
                 const data = await res8000.json();
-                if (data.audio_base64) {
+                if (isValidAudioBase64(data?.audio_base64)) {
                     return NextResponse.json(data);
                 }
             }
@@ -288,7 +313,7 @@ export async function POST(req: NextRequest) {
         if (getSarvamKey()) {
             try {
                 const sarvamRes = await sarvamTextToSpeech(cleanText, "en-IN");
-                if (sarvamRes?.audioBase64) {
+                if (isValidAudioBase64(sarvamRes?.audioBase64)) {
                     const estimatedDuration = Math.max(1.0, cleanText.split(/\s+/).length * 0.35);
                     const visemes = generateFallbackVisemes(cleanText, estimatedDuration);
                     return NextResponse.json({

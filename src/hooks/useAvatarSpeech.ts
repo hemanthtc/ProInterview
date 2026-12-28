@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
-import { avatarAudioService } from "@/services/avatarAudioService";
+import { avatarAudioService, validateAudioBase64, type PlaybackResult, type VisemeCue } from "@/services/avatarAudioService";
 import { piperWasmService } from "@/services/piperWasmService";
 import { wordToVisemes } from "@/utils/lipSync";
 import { type AvatarState } from "@/components/Avatar/RealisticHumanRenderer";
@@ -22,6 +22,12 @@ export interface UseAvatarSpeechReturn {
     speak: (text: string, speed?: number) => Promise<void>;
     stop: () => void;
     setState: (state: AvatarState) => void;
+}
+
+interface SynthesizedAudioPayload {
+    audio_base64: string;
+    visemes: VisemeCue[];
+    source: "wasm" | "server";
 }
 
 function splitIntoSentences(text: string): string[] {
@@ -63,10 +69,22 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
 
     const isSpeaking = state === "speaking";
     const abortControllerRef = useRef<AbortController | null>(null);
+    const requestIdRef = useRef(0);
+    const isActiveRef = useRef(false);
+    const hasStartedRef = useRef(false);
+    const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const boundaryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastVisemeUpdateRef = useRef(0);
     const lastVisemeValueRef = useRef("sil");
     const lastEnergyUpdateRef = useRef(0);
     const lastEnergyValueRef = useRef(0);
+    const onStartRef = useRef(onStart);
+    const onEndRef = useRef(onEnd);
+
+    useEffect(() => {
+        onStartRef.current = onStart;
+        onEndRef.current = onEnd;
+    }, [onStart, onEnd]);
 
     const handleVisemeUpdate = useCallback((v: string, intensity: number) => {
         const now = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -87,17 +105,11 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
         }
     }, []);
 
-    // Background pre-warm probe on mount so client neural model is loaded and ready
-    useEffect(() => {
-        if (typeof window !== "undefined") {
-            piperWasmService.init().catch(() => {});
-            fetch(ttsEndpoint, { method: "GET" }).catch(() => {});
-        }
-    }, [ttsEndpoint]);
-
-    const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
     const cleanupFallback = useCallback(() => {
+        if (boundaryTimeoutRef.current) {
+            clearTimeout(boundaryTimeoutRef.current);
+            boundaryTimeoutRef.current = null;
+        }
         if (fallbackTimerRef.current) {
             clearInterval(fallbackTimerRef.current);
             fallbackTimerRef.current = null;
@@ -113,158 +125,40 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
         avatarAudioService.liveLipSync.energy = 0;
     }, []);
 
-    const speakBrowserFallback = useCallback(
-        async (cleanText: string, speed: number) => {
-            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-                setState("idle");
-                onEnd?.();
-                return;
-            }
+    const resetMouthState = useCallback(() => {
+        setState("idle");
+        setCurrentViseme("sil");
+        setVisemeIntensity(0);
+        setAudioEnergy(0);
+    }, []);
 
-            cleanupFallback();
+    const notifyStartOnce = useCallback((requestId: number) => {
+        if (requestId !== requestIdRef.current) return;
+        if (!hasStartedRef.current) {
+            hasStartedRef.current = true;
             setState("speaking");
-            onStart?.();
+            onStartRef.current?.();
+        }
+    }, []);
 
-            const utterance = new SpeechSynthesisUtterance(cleanText);
+    const notifyEndOnce = useCallback((requestId: number) => {
+        if (requestId !== requestIdRef.current) return;
+        if (isActiveRef.current) {
+            isActiveRef.current = false;
+            hasStartedRef.current = false;
+            resetMouthState();
+            onEndRef.current?.();
+        } else {
+            resetMouthState();
+        }
+    }, [resetMouthState]);
 
-            // Voice selection: prioritize warm conversational voices
-            const voices = window.speechSynthesis.getVoices();
-            if (voices && voices.length > 0) {
-                const targetVoiceKeywords = [
-                    "google us english",
-                    "microsoft jenny online",
-                    "microsoft jenny",
-                    "microsoft aria online",
-                    "microsoft aria",
-                    "microsoft zira",
-                    "samantha",
-                    "microsoft guy",
-                    "natural",
-                    "neural",
-                    "en-us",
-                ];
-                let selectedVoice: SpeechSynthesisVoice | null = null;
-                for (const kw of targetVoiceKeywords) {
-                    const found = voices.find((v) => v.name.toLowerCase().includes(kw));
-                    if (found) {
-                        selectedVoice = found;
-                        break;
-                    }
-                }
-                if (!selectedVoice) {
-                    selectedVoice =
-                        voices.find((v) => v.lang === "en-US" || v.lang === "en_US") ||
-                        voices.find((v) => v.lang?.toLowerCase().startsWith("en")) ||
-                        voices[0] ||
-                        null;
-                }
-                if (selectedVoice) {
-                    utterance.voice = selectedVoice;
-                }
-            }
+    const stopInternal = useCallback((notifyEnd: boolean) => {
+        const wasActive = isActiveRef.current;
+        requestIdRef.current += 1;
+        isActiveRef.current = false;
+        hasStartedRef.current = false;
 
-            utterance.pitch = 0.95;
-            utterance.rate = Math.max(0.75, Math.min(1.35, speed * 0.90));
-            utterance.volume = 1.0;
-
-            // Sync per-word lip shapes directly to speechSynthesis word boundaries (zero React lag via liveLipSync)
-            const live = avatarAudioService.liveLipSync;
-            live.active = true;
-            live.viseme = "sil";
-            live.intensity = 0;
-            live.energy = 0;
-
-            let wordVisemes: string[] = [];
-            let wordVisemeIdx = 0;
-            let gotBoundaryEvent = false;
-            const fallbackWords = cleanText.split(/\s+/).filter(Boolean);
-            let fallbackWordIdx = 0;
-
-            const scheduleWordStep = (visemesForWord: string[], stepMs: number) => {
-                if (fallbackTimerRef.current) {
-                    clearInterval(fallbackTimerRef.current);
-                    fallbackTimerRef.current = null;
-                }
-                wordVisemes = visemesForWord;
-                wordVisemeIdx = 0;
-
-                const applyNext = () => {
-                    if (wordVisemeIdx >= wordVisemes.length) {
-                        live.viseme = "sil";
-                        live.intensity = 0;
-                        live.energy = 0;
-                        if (fallbackTimerRef.current) {
-                            clearInterval(fallbackTimerRef.current);
-                            fallbackTimerRef.current = null;
-                        }
-                        return;
-                    }
-                    const v = wordVisemes[wordVisemeIdx++];
-                    live.viseme = v;
-                    live.intensity = v === "aa" ? 0.85 : v === "oh" ? 0.78 : v === "oo" ? 0.74 : v === "mbp" ? 0.8 : 0.65;
-                    live.energy = v === "mbp" ? 0.25 : 0.75;
-                };
-
-                applyNext();
-                if (wordVisemes.length > 1) {
-                    fallbackTimerRef.current = setInterval(applyNext, Math.max(45, stepMs));
-                }
-            };
-
-            utterance.onboundary = (event: SpeechSynthesisEvent) => {
-                if (event.name && event.name !== "word") return;
-                gotBoundaryEvent = true;
-                const charIdx = event.charIndex ?? 0;
-                const rest = cleanText.slice(charIdx);
-                const match = rest.match(/^([A-Za-z0-9']+)/);
-                const spokenWord = match ? match[1] : "";
-                if (!spokenWord) return;
-                const visemesForWord = wordToVisemes(spokenWord);
-                const estimatedWordMs = Math.max(120, (spokenWord.length * 62) / Math.max(0.75, utterance.rate));
-                scheduleWordStep(visemesForWord, estimatedWordMs / Math.max(1, visemesForWord.length));
-            };
-
-            // Gentle fallback only for browsers/voices that do not emit onboundary events
-            const boundaryCheckTimeout = setTimeout(() => {
-                if (gotBoundaryEvent) return;
-                fallbackTimerRef.current = setInterval(() => {
-                    if (gotBoundaryEvent || fallbackWordIdx >= fallbackWords.length) {
-                        live.viseme = "sil";
-                        live.intensity = 0;
-                        live.energy = 0;
-                        if (fallbackTimerRef.current) {
-                            clearInterval(fallbackTimerRef.current);
-                            fallbackTimerRef.current = null;
-                        }
-                        return;
-                    }
-                    const w = fallbackWords[fallbackWordIdx++];
-                    const vs = wordToVisemes(w);
-                    live.viseme = vs[0] || "aa";
-                    live.intensity = 0.7;
-                    live.energy = 0.65;
-                }, Math.max(120, 260 / Math.max(0.75, utterance.rate)));
-            }, 220);
-
-            const finishPlayback = () => {
-                clearTimeout(boundaryCheckTimeout);
-                cleanupFallback();
-                setState("idle");
-                setCurrentViseme("sil");
-                setVisemeIntensity(0);
-                setAudioEnergy(0);
-                onEnd?.();
-            };
-
-            utterance.onend = finishPlayback;
-            utterance.onerror = finishPlayback;
-
-            window.speechSynthesis.speak(utterance);
-        },
-        [cleanupFallback, onStart, onEnd]
-    );
-
-    const stop = useCallback(() => {
         cleanupFallback();
         if (abortControllerRef.current) {
             try {
@@ -273,12 +167,195 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             abortControllerRef.current = null;
         }
         avatarAudioService.stopPlayback();
-        setState("idle");
-        setCurrentViseme("sil");
-        setVisemeIntensity(0);
-        setAudioEnergy(0);
-        onEnd?.();
-    }, [cleanupFallback, onEnd]);
+        resetMouthState();
+
+        if (notifyEnd && wasActive) {
+            onEndRef.current?.();
+        }
+    }, [cleanupFallback, resetMouthState]);
+
+    const stop = useCallback(() => {
+        stopInternal(true);
+    }, [stopInternal]);
+
+    // Background pre-warm probe on mount + clean cancellation on unmount
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            piperWasmService.init().catch(() => {});
+            fetch(ttsEndpoint, { method: "GET" }).catch(() => {});
+        }
+        return () => {
+            stopInternal(false);
+        };
+    }, [ttsEndpoint, stopInternal]);
+
+    const speakBrowserFallback = useCallback(
+        async (cleanText: string, speed: number, requestId: number): Promise<void> => {
+            if (requestId !== requestIdRef.current) return;
+
+            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+                notifyEndOnce(requestId);
+                return;
+            }
+
+            cleanupFallback();
+            if (requestId !== requestIdRef.current) return;
+
+            notifyStartOnce(requestId);
+
+            await new Promise<void>((resolve) => {
+                let settled = false;
+                const finishPlayback = () => {
+                    if (settled) return;
+                    settled = true;
+                    cleanupFallback();
+                    if (requestId === requestIdRef.current) {
+                        notifyEndOnce(requestId);
+                    }
+                    resolve();
+                };
+
+                try {
+                    const utterance = new SpeechSynthesisUtterance(cleanText);
+
+                    // Voice selection: prioritize warm conversational voices
+                    const voices = window.speechSynthesis.getVoices();
+                    if (voices && voices.length > 0) {
+                        const targetVoiceKeywords = [
+                            "google us english",
+                            "microsoft jenny online",
+                            "microsoft jenny",
+                            "microsoft aria online",
+                            "microsoft aria",
+                            "microsoft zira",
+                            "samantha",
+                            "microsoft guy",
+                            "natural",
+                            "neural",
+                            "en-us",
+                        ];
+                        let selectedVoice: SpeechSynthesisVoice | null = null;
+                        for (const kw of targetVoiceKeywords) {
+                            const found = voices.find((v) => v.name.toLowerCase().includes(kw));
+                            if (found) {
+                                selectedVoice = found;
+                                break;
+                            }
+                        }
+                        if (!selectedVoice) {
+                            selectedVoice =
+                                voices.find((v) => v.lang === "en-US" || v.lang === "en_US") ||
+                                voices.find((v) => v.lang?.toLowerCase().startsWith("en")) ||
+                                voices[0] ||
+                                null;
+                        }
+                        if (selectedVoice) {
+                            utterance.voice = selectedVoice;
+                        }
+                    }
+
+                    utterance.pitch = 0.95;
+                    utterance.rate = Math.max(0.75, Math.min(1.35, speed * 0.9));
+                    utterance.volume = 1.0;
+
+                    // Sync per-word lip shapes directly to speechSynthesis word boundaries (zero React lag via liveLipSync)
+                    const live = avatarAudioService.liveLipSync;
+                    live.active = true;
+                    live.viseme = "sil";
+                    live.intensity = 0;
+                    live.energy = 0;
+
+                    let wordVisemes: string[] = [];
+                    let wordVisemeIdx = 0;
+                    let gotBoundaryEvent = false;
+                    const fallbackWords = cleanText.split(/\s+/).filter(Boolean);
+                    let fallbackWordIdx = 0;
+
+                    const scheduleWordStep = (visemesForWord: string[], stepMs: number) => {
+                        if (fallbackTimerRef.current) {
+                            clearInterval(fallbackTimerRef.current);
+                            fallbackTimerRef.current = null;
+                        }
+                        wordVisemes = visemesForWord;
+                        wordVisemeIdx = 0;
+
+                        const applyNext = () => {
+                            if (requestId !== requestIdRef.current || settled) {
+                                if (fallbackTimerRef.current) {
+                                    clearInterval(fallbackTimerRef.current);
+                                    fallbackTimerRef.current = null;
+                                }
+                                return;
+                            }
+                            if (wordVisemeIdx >= wordVisemes.length) {
+                                live.viseme = "sil";
+                                live.intensity = 0;
+                                live.energy = 0;
+                                if (fallbackTimerRef.current) {
+                                    clearInterval(fallbackTimerRef.current);
+                                    fallbackTimerRef.current = null;
+                                }
+                                return;
+                            }
+                            const v = wordVisemes[wordVisemeIdx++];
+                            live.viseme = v;
+                            live.intensity = v === "aa" ? 0.85 : v === "oh" ? 0.78 : v === "oo" ? 0.74 : v === "mbp" ? 0.8 : 0.65;
+                            live.energy = v === "mbp" ? 0.25 : 0.75;
+                        };
+
+                        applyNext();
+                        if (wordVisemes.length > 1) {
+                            fallbackTimerRef.current = setInterval(applyNext, Math.max(45, stepMs));
+                        }
+                    };
+
+                    utterance.onboundary = (event: SpeechSynthesisEvent) => {
+                        if (requestId !== requestIdRef.current || settled) return;
+                        if (event.name && event.name !== "word") return;
+                        gotBoundaryEvent = true;
+                        const charIdx = event.charIndex ?? 0;
+                        const rest = cleanText.slice(charIdx);
+                        const match = rest.match(/^([A-Za-z0-9']+)/);
+                        const spokenWord = match ? match[1] : "";
+                        if (!spokenWord) return;
+                        const visemesForWord = wordToVisemes(spokenWord);
+                        const estimatedWordMs = Math.max(120, (spokenWord.length * 62) / Math.max(0.75, utterance.rate));
+                        scheduleWordStep(visemesForWord, estimatedWordMs / Math.max(1, visemesForWord.length));
+                    };
+
+                    // Gentle fallback only for browsers/voices that do not emit onboundary events
+                    boundaryTimeoutRef.current = setTimeout(() => {
+                        if (gotBoundaryEvent || requestId !== requestIdRef.current || settled) return;
+                        fallbackTimerRef.current = setInterval(() => {
+                            if (gotBoundaryEvent || requestId !== requestIdRef.current || settled || fallbackWordIdx >= fallbackWords.length) {
+                                live.viseme = "sil";
+                                live.intensity = 0;
+                                live.energy = 0;
+                                if (fallbackTimerRef.current) {
+                                    clearInterval(fallbackTimerRef.current);
+                                    fallbackTimerRef.current = null;
+                                }
+                                return;
+                            }
+                            const w = fallbackWords[fallbackWordIdx++];
+                            const vs = wordToVisemes(w);
+                            live.viseme = vs[0] || "aa";
+                            live.intensity = 0.7;
+                            live.energy = 0.65;
+                        }, Math.max(120, 260 / Math.max(0.75, utterance.rate)));
+                    }, 220);
+
+                    utterance.onend = finishPlayback;
+                    utterance.onerror = finishPlayback;
+
+                    window.speechSynthesis.speak(utterance);
+                } catch {
+                    finishPlayback();
+                }
+            });
+        },
+        [cleanupFallback, notifyStartOnce, notifyEndOnce]
+    );
 
     const speak = useCallback(
         async (text: string, speed?: number) => {
@@ -290,7 +367,13 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             if (!cleanText) return;
 
             avatarAudioService.unlockAudioContext();
-            stop();
+
+            // Cancel any previous active utterance silently (avoids duplicate onEnd callbacks)
+            stopInternal(false);
+
+            const myRequestId = ++requestIdRef.current;
+            isActiveRef.current = true;
+            hasStartedRef.current = false;
             setState("thinking");
 
             const abortController = new AbortController();
@@ -299,22 +382,30 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             const sentences = splitIntoSentences(cleanText);
             const actualSpeed = speed || defaultSpeed;
 
-            const fetchSentenceAudio = async (sentence: string) => {
-                if (abortController.signal.aborted) return { audio_base64: null };
+            const isStale = () => myRequestId !== requestIdRef.current || abortController.signal.aborted;
 
-                // 1. Client-Side WebAssembly Piper Neural Voice (Serverless, 0 extra ports, works on AWS Amplify)
+            // Tier 1: Client-side WebAssembly Piper Neural Voice
+            const fetchWasmAudio = async (sentence: string): Promise<SynthesizedAudioPayload | null> => {
+                if (isStale()) return null;
                 try {
                     const wasmResult = await piperWasmService.synthesize(sentence);
-                    if (wasmResult && wasmResult.audio_base64) {
-                        return wasmResult;
+                    if (isStale()) return null;
+                    if (wasmResult && validateAudioBase64(wasmResult.audio_base64).ok) {
+                        return {
+                            audio_base64: wasmResult.audio_base64,
+                            visemes: Array.isArray(wasmResult.visemes) ? wasmResult.visemes : [],
+                            source: "wasm",
+                        };
                     }
                 } catch {
-                    // Fall through to server API or browser fallback
+                    // Fall through to Tier 2 server API (ONNX :8001 -> :8000 -> Sarvam)
                 }
+                return null;
+            };
 
-                if (abortController.signal.aborted) return { audio_base64: null };
-
-                // 2. Server API fallback (if backend endpoint available)
+            // Tier 2: Server API routing (Piper ONNX :8001 -> HumanAI :8000 -> Sarvam neural TTS)
+            const fetchServerAudio = async (sentence: string): Promise<SynthesizedAudioPayload | null> => {
+                if (isStale()) return null;
                 try {
                     const res = await fetch(ttsEndpoint, {
                         method: "POST",
@@ -322,105 +413,115 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         body: JSON.stringify({ text: sentence, speed: actualSpeed }),
                         signal: abortController.signal,
                     });
-                    if (!res.ok) {
-                        return { audio_base64: null };
+                    if (!res.ok || isStale()) return null;
+                    const data = await res.json();
+                    if (isStale()) return null;
+                    if (data && validateAudioBase64(data.audio_base64).ok) {
+                        return {
+                            audio_base64: data.audio_base64,
+                            visemes: Array.isArray(data.visemes) ? data.visemes : [],
+                            source: "server",
+                        };
                     }
-                    return await res.json();
                 } catch (fetchErr: unknown) {
                     if (fetchErr instanceof Error && fetchErr.name === "AbortError") {
-                        return { audio_base64: null };
+                        return null;
                     }
-                    return { audio_base64: null };
                 }
+                return null;
+            };
+
+            // Preserve exact fallback order: Tier 1 WASM -> Tier 2 Server (ONNX -> Sarvam)
+            const fetchPreferredAudio = async (sentence: string): Promise<SynthesizedAudioPayload | null> => {
+                const wasm = await fetchWasmAudio(sentence);
+                if (wasm) return wasm;
+                if (isStale()) return null;
+                return await fetchServerAudio(sentence);
+            };
+
+            const playPayload = async (
+                payload: SynthesizedAudioPayload,
+                sentence: string
+            ): Promise<PlaybackResult> => {
+                if (isStale()) return { status: "cancelled" };
+                notifyStartOnce(myRequestId);
+                return await avatarAudioService.playSpeechWithVisemes(
+                    payload.audio_base64,
+                    payload.visemes,
+                    handleVisemeUpdate,
+                    () => {},
+                    handleEnergyUpdate,
+                    sentence
+                );
             };
 
             try {
-                if (sentences.length === 1) {
-                    const data = await fetchSentenceAudio(sentences[0]);
-                    if (abortController.signal.aborted) return;
-                    if (!data || !data.audio_base64) {
-                        // Local daemon offline / AWS Amplify serverless mode -> activate high-clarity browser voice
-                        console.info("[AvatarSpeech] Piper daemon offline on Amplify. Falling back to browser speech synthesis.");
-                        await speakBrowserFallback(cleanText, actualSpeed);
-                        return;
-                    }
-                    setState("speaking");
-                    onStart?.();
-                    await new Promise<void>((resolve) => {
-                        avatarAudioService.playSpeechWithVisemes(
-                            data.audio_base64,
-                            data.visemes || [],
-                            handleVisemeUpdate,
-                            () => { resolve(); },
-                            handleEnergyUpdate,
-                            sentences[0]
-                        );
-                    });
-                    setState("idle");
-                    setCurrentViseme("sil");
-                    setVisemeIntensity(0);
-                    setAudioEnergy(0);
-                    onEnd?.();
-                    return;
-                }
-
-                // Pipelined multi-sentence streaming
-                let nextPromise = fetchSentenceAudio(sentences[0]);
-                let isFirst = true;
+                let nextPromise: Promise<SynthesizedAudioPayload | null> | null = fetchPreferredAudio(sentences[0]);
 
                 for (let i = 0; i < sentences.length; i++) {
-                    if (abortController.signal.aborted) return;
+                    if (isStale()) return;
 
-                    const currentData = await nextPromise;
-                    if (abortController.signal.aborted) return;
+                    const sentence = sentences[i];
+                    let payload = nextPromise ? await nextPromise : await fetchPreferredAudio(sentence);
+                    nextPromise = null;
 
-                    if (!currentData || !currentData.audio_base64) {
-                        if (isFirst) {
-                            // If primary sentence has no neural audio, fallback for entire utterance
-                            console.info("[AvatarSpeech] Piper daemon offline on Amplify. Falling back to browser speech synthesis.");
-                            await speakBrowserFallback(cleanText, actualSpeed);
-                            return;
-                        }
-                        continue;
+                    if (isStale()) return;
+
+                    // If no audio came back from Tier 1 + Tier 2, speak ONLY remaining sentences via emergency fallback
+                    if (!payload) {
+                        const remaining = sentences.slice(i).join(" ");
+                        await speakBrowserFallback(remaining, actualSpeed, myRequestId);
+                        return;
                     }
 
-                    // Prefetch next sentence only after confirming current TTS synthesis returned audio
+                    // Prefetch next sentence while current sentence plays
                     if (i + 1 < sentences.length) {
-                        nextPromise = fetchSentenceAudio(sentences[i + 1]);
+                        nextPromise = fetchPreferredAudio(sentences[i + 1]);
                     }
 
-                    if (isFirst) {
-                        setState("speaking");
-                        onStart?.();
-                        isFirst = false;
+                    let playback = await playPayload(payload, sentence);
+                    if (isStale() || playback.status === "cancelled") return;
+
+                    // If WASM audio failed decode/playback, retry THIS SAME sentence on Tier 2 server (ONNX -> Sarvam)
+                    if (playback.status === "error" && payload.source === "wasm") {
+                        console.warn("[AvatarSpeech] Client WASM audio failed playback, retrying via server TTS:", playback.error);
+                        const serverPayload = await fetchServerAudio(sentence);
+                        if (isStale()) return;
+                        if (serverPayload) {
+                            payload = serverPayload;
+                            playback = await playPayload(serverPayload, sentence);
+                            if (isStale() || playback.status === "cancelled") return;
+                        }
                     }
 
-                    await new Promise<void>((resolve) => {
-                        avatarAudioService.playSpeechWithVisemes(
-                            currentData.audio_base64,
-                            currentData.visemes || [],
-                            handleVisemeUpdate,
-                            () => { resolve(); },
-                            handleEnergyUpdate,
-                            sentences[i]
-                        );
-                    });
+                    // If playback still failed (never silently skip a sentence, never replay completed sentences 0..i-1)
+                    if (playback.status === "error") {
+                        console.warn("[AvatarSpeech] Neural audio playback failed, using browser emergency fallback for remaining text:", playback.error);
+                        const remaining = sentences.slice(i).join(" ");
+                        await speakBrowserFallback(remaining, actualSpeed, myRequestId);
+                        return;
+                    }
                 }
 
-                if (!abortController.signal.aborted) {
-                    setState("idle");
-                    setCurrentViseme("sil");
-                    setVisemeIntensity(0);
-                    setAudioEnergy(0);
-                    onEnd?.();
+                if (!isStale()) {
+                    notifyEndOnce(myRequestId);
                 }
             } catch (err: unknown) {
-                if (err instanceof Error && err.name === "AbortError") return;
+                if (isStale() || (err instanceof Error && err.name === "AbortError")) return;
                 console.warn("[AvatarSpeech] Error in neural synthesis, activating fallback:", err);
-                await speakBrowserFallback(cleanText, actualSpeed);
+                await speakBrowserFallback(cleanText, actualSpeed, myRequestId);
             }
         },
-        [ttsEndpoint, defaultSpeed, stop, onStart, onEnd, speakBrowserFallback, handleVisemeUpdate, handleEnergyUpdate]
+        [
+            ttsEndpoint,
+            defaultSpeed,
+            stopInternal,
+            speakBrowserFallback,
+            handleVisemeUpdate,
+            handleEnergyUpdate,
+            notifyStartOnce,
+            notifyEndOnce,
+        ]
     );
 
     return {

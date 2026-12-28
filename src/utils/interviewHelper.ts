@@ -202,7 +202,8 @@ ${portfolioAnalysisBlock}
 }
 
 export function formatGeminiParts(text: string, inlineAttach?: string): any[] {
-    const baseParts: any[] = [{ text }];
+    const safeText = typeof text === "string" && text.trim().length > 0 ? text : (inlineAttach ? "[Attachment]" : " ");
+    const baseParts: any[] = [{ text: safeText }];
     if (inlineAttach) {
         const mimeData = inlineAttach.split(";base64,");
         if (mimeData.length === 2) {
@@ -215,6 +216,55 @@ export function formatGeminiParts(text: string, inlineAttach?: string): any[] {
         }
     }
     return baseParts;
+}
+
+/**
+ * Builds a Gemini-safe multi-turn `contents` array:
+ * - Merges consecutive messages with the same role (prevents HTTP 400 role-alternation errors).
+ * - Keeps inline image attachments only on the current message and the most recent historical message
+ *   so large whiteboard screenshots aren't re-uploaded on every turn.
+ * - Caps history length to avoid unbounded latency and token bloat in long interviews.
+ */
+export function buildGeminiConversationContents(
+    systemPrompt: string,
+    history: Array<{ role?: string; content?: string; attachment?: string }>,
+    currentMessage: string,
+    currentAttachment?: string,
+    maxHistoryTurns = 24
+): Array<{ role: "user" | "model"; parts: any[] }> {
+    const contents: Array<{ role: "user" | "model"; parts: any[] }> = [
+        { role: "user", parts: [{ text: systemPrompt }] },
+        { role: "model", parts: [{ text: "[MODE:CHAT] Understood. I'm ready to begin." }] },
+    ];
+
+    const safeHistory = Array.isArray(history) ? history.slice(-maxHistoryTurns) : [];
+    const lastAttachIdx = safeHistory.reduce(
+        (acc, msg, idx) => (msg?.attachment ? idx : acc),
+        -1
+    );
+
+    const pushTurn = (role: "user" | "model", text: string, attachment?: string) => {
+        const trimmed = typeof text === "string" ? text.trim() : "";
+        if (!trimmed && !attachment) return;
+        const parts = formatGeminiParts(trimmed || "[Attachment]", attachment);
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === role) {
+            prev.parts.push(...parts);
+        } else {
+            contents.push({ role, parts });
+        }
+    };
+
+    for (let i = 0; i < safeHistory.length; i++) {
+        const msg = safeHistory[i];
+        if (!msg) continue;
+        const role: "user" | "model" = msg.role === "assistant" ? "model" : "user";
+        const attach = i === lastAttachIdx ? msg.attachment : undefined;
+        pushTurn(role, String(msg.content || ""), attach);
+    }
+
+    pushTurn("user", currentMessage || "Hello!", currentAttachment);
+    return contents;
 }
 
 export async function sendGeminiMessageWithRetry(

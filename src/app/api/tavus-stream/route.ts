@@ -49,7 +49,14 @@ export async function POST(req: NextRequest) {
         }
 
         const body = await req.json().catch(() => ({}));
-        const { action = "create", conversation_id } = body;
+        const { action = "create", end_all = false } = body;
+        // Accept both snake_case (canonical) and camelCase so a caller mismatch never wipes unrelated sessions
+        const conversationId: string | undefined =
+            typeof body.conversation_id === "string" && body.conversation_id.trim()
+                ? body.conversation_id.trim()
+                : typeof body.conversationId === "string" && body.conversationId.trim()
+                ? body.conversationId.trim()
+                : undefined;
         
         const apiKey = process.env.TAVUS_API_KEY;
         if (!apiKey || apiKey === "dummy") {
@@ -60,12 +67,18 @@ export async function POST(req: NextRequest) {
         }
 
         if (action === "end") {
-            if (conversation_id) {
-                await endTavusConversation(apiKey, conversation_id);
-            } else {
-                await endActiveConversations(apiKey);
+            if (conversationId) {
+                await endTavusConversation(apiKey, conversationId);
+                return NextResponse.json({ success: true, ended: conversationId });
             }
-            return NextResponse.json({ success: true });
+            if (end_all === true) {
+                await endActiveConversations(apiKey);
+                return NextResponse.json({ success: true, ended: "all" });
+            }
+            return NextResponse.json(
+                { error: "conversation_id is required to end a specific Tavus session." },
+                { status: 400 }
+            );
         }
 
         if (action === "create") {
@@ -87,7 +100,11 @@ export async function POST(req: NextRequest) {
 
             let palId = process.env.TAVUS_PAL_ID;
 
-            if (!palId) {
+            if (palId) {
+                console.info(
+                    `Tavus Stream: Using configured TAVUS_PAL_ID (${palId.slice(0, 6)}…). Ensure this PAL uses pipeline_mode='echo' for conversation.echo sync.`
+                );
+            } else {
                 console.log("TAVUS_PAL_ID not set, dynamically creating an Expressive Echo PAL...");
                 const createPalRes = await fetch("https://tavusapi.com/v2/pals", {
                     method: "POST",
@@ -130,10 +147,10 @@ export async function POST(req: NextRequest) {
                 body: JSON.stringify(payload)
             });
 
-            // If maximum concurrent conversations limit hit, end active conversations and retry
+            // Only clean up previous sessions and retry when Tavus specifically reports max concurrent conversations
             if (!res.ok) {
                 let errText = await res.text();
-                if (errText.includes("maximum concurrent conversations") || res.status === 400) {
+                if (errText.toLowerCase().includes("maximum concurrent conversations")) {
                     console.warn("Max concurrent conversations reached. Cleaning up previous sessions and retrying...");
                     await endActiveConversations(apiKey);
                     await new Promise(resolve => setTimeout(resolve, 800));

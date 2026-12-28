@@ -5,8 +5,12 @@ import { domainPackPromptBlock, resolveDomainPack } from "@/data/domainPacks";
 import {
     buildHrPersonaBlock,
     buildCandidateProfileInfo,
-    formatGeminiParts,
+    buildGeminiConversationContents,
 } from "@/utils/interviewHelper";
+import {
+    loadAttemptMemory,
+    buildQuestionPriorityPromptBlock,
+} from "@/utils/interviewAttemptMemory";
 import { getSarvamKey, sarvamChatCompletion } from "@/utils/sarvam";
 import { getVerifiedSession } from "@/utils/auth";
 import { checkAndIncrementUsage } from "@/utils/usageMeter";
@@ -105,14 +109,23 @@ ACTIVE INTERVIEW TYPE: ${mappedType.toUpperCase()}
         const difficultyInstruction = `INTERVIEW DIFFICULTY LEVEL: ${safeLevel.toUpperCase()}
 - You MUST calibrate all your questions, domain scenarios, and evaluation depth strictly to the ${safeLevel.toUpperCase()} level.`;
 
-        const candidateProfileInfo = await buildCandidateProfileInfo(
-            typeof resume === "string" ? redactPii(resume) : resume,
-            github,
-            linkedin,
-            portfolioUrl,
-            portfolioRating,
-            portfolioFeedback
-        );
+        // Load candidate profile and cross-session Q&A mastery memory IN PARALLEL for zero added wait
+        const [candidateProfileInfo, attemptMemory] = await Promise.all([
+            buildCandidateProfileInfo(
+                typeof resume === "string" ? redactPii(resume) : resume,
+                github,
+                linkedin,
+                portfolioUrl,
+                portfolioRating,
+                portfolioFeedback
+            ),
+            session?.identifier ? loadAttemptMemory(session.identifier) : Promise.resolve(null),
+        ]);
+        const questionMemoryBlock = buildQuestionPriorityPromptBlock(attemptMemory);
+        const isFirstTurn = !Array.isArray(history) || history.length === 0;
+        const openingTurnRule = isFirstTurn
+            ? `\nFIRST TURN OPENING RULE (CONVERSATION HISTORY IS EMPTY):\n- Warmly greet the candidate and briefly introduce yourself (your name/role at ${safeCompany}).\n- Do NOT jump straight into a technical, coding, system-design, or retry question on Turn 1.\n- Start naturally like a real interview by collecting candidate context first (e.g., ask them to tell you a little bit about themselves, their background, and the projects they have enjoyed working on recently).\n`
+            : `\nSUBSEQUENT TURN RULE:\n- If the candidate just introduced themselves, briefly acknowledge their background before asking your next question.\n- Dynamically alternate fresh resume/role/project questions with at most 1 retry or retention concept at a time (never consecutively line-by-line, and always rephrase as a new practical angle).\n`;
 
         const codingRule = isCodingRole
             ? `3. WHEN YOU ASK FOR COMPOSING OR EDITING CODE, BEGIN YOUR RESPONSE WITH EXACTLY "[MODE:CODE] ". Frame the coding challenge realistically like a live senior technical interviewer: provide a concrete practical scenario or bug/feature context, state clear expected requirements/edge cases (e.g. reference mutation, boundary values, or performance trade-offs), and optionally provide a clean starter snippet or function signature inside a markdown code block (\`\`\`language ... \`\`\`) at the end of your message so the candidate can directly edit it in their code editor.`
@@ -154,6 +167,8 @@ ${companyCloneBlock}
 ${domainBlock}
 ${languageBlock}
 ${hrPersonaBlock}
+${openingTurnRule}
+${questionMemoryBlock}
 ${candidateProfileInfo}
 
 ${ANTI_LEAK_SUFFIX}`;
@@ -173,23 +188,19 @@ ${ANTI_LEAK_SUFFIX}`;
             // fall through to Gemini if Sarvam chat fails
         }
 
-        const conversationContents = [
-            { role: "user", parts: [{ text: systemPrompt }] },
-            { role: "model", parts: [{ text: "[MODE:CHAT] Understood. I'm ready to begin." }] },
-            ...history.map((msg: any) => ({
-                role: msg.role === "assistant" ? "model" : "user",
-                parts: formatGeminiParts(msg.content, msg.attachment)
-            })),
-            { role: "user", parts: formatGeminiParts(message || "Hello!", attachment) }
-        ];
+        const conversationContents = buildGeminiConversationContents(
+            systemPrompt,
+            history,
+            message || "Hello!",
+            attachment
+        );
 
         let responseResult: string;
         try {
             responseResult = await generateWithFallback({ contents: conversationContents }, {
                 model: "gemini-3-flash-preview",
                 generationConfig: { temperature: 0.7 },
-                timeout: 20000
-
+                timeout: 28000
             });
         } catch (genErr: any) {
             console.warn("Interviewer Gemini error, using fallback message:", genErr?.message || genErr);

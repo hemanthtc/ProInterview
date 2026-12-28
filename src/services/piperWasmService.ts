@@ -185,8 +185,12 @@ class PiperWasmService {
         if (!cleanText) return null;
 
         try {
-            const ready = await this.init();
-            if (!ready) return null;
+            // Do not block the first AI reply waiting for the model download/init.
+            // Kick off background warmup and return null so server/browser TTS speaks immediately.
+            if (!this.ready) {
+                void this.init();
+                return null;
+            }
 
             const result = await this.sendWorkerRequest<{
                 audio_base64: string;
