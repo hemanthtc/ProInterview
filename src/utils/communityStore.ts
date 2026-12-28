@@ -171,6 +171,12 @@ export function memTouchPresence(p: Presence, publicId: string) {
     s.publicIdIndex.set(publicId, id);
 }
 
+export function memRemovePresence(identifier: string) {
+    const s = store();
+    const id = identifier.toLowerCase();
+    s.presence.delete(id);
+}
+
 export function memResolvePublicId(publicId: string): string | undefined {
     return store().publicIdIndex.get(publicId);
 }

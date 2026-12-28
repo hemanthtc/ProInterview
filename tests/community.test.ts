@@ -170,4 +170,33 @@ describe("community presence API", () => {
         expect(data.othersCount).toBe(1);
         expect(data.online.some((u: { displayName: string }) => u.displayName === "Bob")).toBe(true);
     });
+
+    it("removes user immediately from MongoDB and memory store on offline beacon", async () => {
+        vi.resetModules();
+        const alicePublicId = presencePublicId("alice@example.com");
+        memTouchPresence({ identifier: "alice@example.com", displayName: "Alice", lastSeen: Date.now() }, alicePublicId);
+        const deleteOneMock = vi.fn(async () => ({ deletedCount: 1 }));
+
+        vi.doMock("../src/utils/auth", () => ({
+            getVerifiedSession: vi.fn(async () => ({ identifier: "alice@example.com" })),
+        }));
+        vi.doMock("../src/utils/db", () => ({ default: vi.fn(async () => {}) }));
+        vi.doMock("../src/models/User", () => ({ default: {} }));
+        vi.doMock("../src/models/CommunityPresence", () => ({
+            default: { deleteOne: deleteOneMock },
+        }));
+
+        const { POST } = await import("../src/app/api/community/presence/route");
+        const res = await POST(
+            new NextRequest("http://localhost:3000/api/community/presence", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ offline: true }),
+            })
+        );
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data).toEqual({ ok: true, offline: true });
+        expect(deleteOneMock).toHaveBeenCalledWith({ identifier: "alice@example.com" });
+    });
 });

@@ -370,6 +370,33 @@ export default function CommunityPage() {
 
     useEffect(() => {
         if (!ready) return;
+
+        const sendOfflineBeacon = () => {
+            if (authDeadRef.current) return;
+            const payload = JSON.stringify({ offline: true });
+            try {
+                if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+                    const blob = new Blob([payload], { type: "application/json" });
+                    const sent = navigator.sendBeacon("/api/community/presence", blob);
+                    if (sent) return;
+                }
+            } catch {
+                /* fall through to keepalive fetch */
+            }
+            void fetch("/api/community/presence", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: payload,
+                keepalive: true,
+            }).catch(() => {});
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                void loadOnline();
+            }
+        };
+
         Promise.resolve().then(() => {
             void loadOnline();
         });
@@ -378,7 +405,16 @@ export default function CommunityPage() {
                 void loadOnline();
             });
         }, 6000);
-        return () => clearInterval(t);
+
+        window.addEventListener("pagehide", sendOfflineBeacon);
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+
+        return () => {
+            clearInterval(t);
+            window.removeEventListener("pagehide", sendOfflineBeacon);
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            sendOfflineBeacon();
+        };
     }, [ready, loadOnline]);
 
     useEffect(() => {

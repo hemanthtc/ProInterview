@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getVerifiedSession } from "@/utils/auth";
 import { presencePublicId, sanitizeDisplayName } from "@/utils/community";
-import { memOnline, memTouchPresence } from "@/utils/communityStore";
+import { memOnline, memRemovePresence, memTouchPresence } from "@/utils/communityStore";
 import connectDB from "@/utils/db";
 import User from "@/models/User";
 import CommunityPresence from "@/models/CommunityPresence";
 
-const ONLINE_WINDOW_MS = 60_000;
+// 20s window gives 3 missed 6s polls before expiring sudden drops (Wi-Fi/app kill)
+const ONLINE_WINDOW_MS = 20_000;
 
 type OnlineEntry = {
     publicId: string;
@@ -137,7 +138,18 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        const { roomSlug } = await req.json().catch(() => ({}));
+        const { roomSlug, offline } = await req.json().catch(() => ({}));
+        if (offline === true) {
+            memRemovePresence(session.identifier);
+            try {
+                await connectDB();
+                await CommunityPresence.deleteOne({ identifier: session.identifier.toLowerCase() });
+            } catch {
+                /* ignore DB errors on leave */
+            }
+            return NextResponse.json({ ok: true, offline: true });
+        }
+
         // Ignore client-supplied displayName — always resolve server-side to prevent spoofing.
         const displayName = await resolveDisplayName(session.identifier);
         const publicId = presencePublicId(session.identifier);
