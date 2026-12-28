@@ -19,6 +19,9 @@ export interface LiveLipSyncState {
     viseme: string;
     intensity: number;
     energy: number;
+    nextViseme?: string;
+    nextIntensity?: number;
+    blend?: number;
 }
 
 const VISEME_ALIASES: Record<string, string> = {
@@ -462,5 +465,148 @@ export function resolveSyncedVisemes(options: {
     return {
         cues: buildAudioSyncedVisemes(text, options.samples, options.sampleRate),
         source: "text_fallback",
+    };
+}
+
+/**
+ * Computes anticipatory coarticulation state for the current playback time:
+ * returns the active cue plus an upcoming cue and blend weight (0..0.45) during
+ * the final 35% of the active cue so mouth shapes overlap smoothly without snapping.
+ */
+export function computeCoarticulatedCue(
+    cues: LipSyncCue[],
+    elapsedSec: number
+): {
+    viseme: string;
+    intensity: number;
+    nextViseme: string;
+    nextIntensity: number;
+    blend: number;
+} {
+    if (!Array.isArray(cues) || cues.length === 0) {
+        return { viseme: "sil", intensity: 0, nextViseme: "sil", nextIntensity: 0, blend: 0 };
+    }
+
+    let lo = 0;
+    let hi = cues.length - 1;
+    let activeIdx = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (cues[mid].time <= elapsedSec) {
+            activeIdx = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+
+    const active = cues[activeIdx];
+    const next = activeIdx + 1 < cues.length ? cues[activeIdx + 1] : null;
+    if (!next) {
+        return {
+            viseme: active.viseme,
+            intensity: active.intensity,
+            nextViseme: "sil",
+            nextIntensity: 0,
+            blend: 0,
+        };
+    }
+
+    const segDuration = Math.max(0.04, next.time - active.time);
+    const localProgress = Math.max(0, Math.min(1, (elapsedSec - active.time) / segDuration));
+    let blend = 0;
+    // Start subtle anticipatory overlap during the final 35% of the current phoneme
+    if (next.time - active.time <= 0.35 && localProgress > 0.65) {
+        blend = ((localProgress - 0.65) / 0.35) * 0.45;
+    }
+
+    return {
+        viseme: active.viseme,
+        intensity: active.intensity,
+        nextViseme: next.viseme,
+        nextIntensity: next.intensity,
+        blend: Math.round(blend * 1000) / 1000,
+    };
+}
+
+/**
+ * Estimates real-time viseme shape from Web Audio AnalyserNode FFT frequency bands
+ * when raw audio has no phoneme/word timestamps:
+ *   - Low  (100–400 Hz): voicing / rounded vowels (O, U, W)
+ *   - Mid  (400–2000 Hz): open & spread vowel formants (A, E, I)
+ *   - High (2000–6000 Hz): sibilants / fricatives (S, Z, T, D, F, V)
+ */
+export function estimateVisemeFromFrequencyBands(options: {
+    frequencyData: Uint8Array;
+    sampleRate: number;
+    fftSize: number;
+    rmsEnergy: number;
+    silenceThreshold?: number;
+}): {
+    viseme: string;
+    intensity: number;
+    bands: { low: number; mid: number; high: number };
+} {
+    const silenceThreshold = options.silenceThreshold ?? 0.055;
+    const { frequencyData, sampleRate, fftSize, rmsEnergy } = options;
+
+    if (!frequencyData || frequencyData.length === 0 || sampleRate <= 0 || fftSize <= 0 || rmsEnergy < silenceThreshold) {
+        return {
+            viseme: "sil",
+            intensity: 0,
+            bands: { low: 0, mid: 0, high: 0 },
+        };
+    }
+
+    const hzPerBin = sampleRate / fftSize;
+    const avgBand = (minHz: number, maxHz: number): number => {
+        const start = Math.max(0, Math.floor(minHz / hzPerBin));
+        const end = Math.min(frequencyData.length - 1, Math.ceil(maxHz / hzPerBin));
+        if (end < start) return 0;
+        let sum = 0;
+        let count = 0;
+        for (let i = start; i <= end; i++) {
+            sum += frequencyData[i];
+            count += 1;
+        }
+        return count > 0 ? sum / (count * 255) : 0;
+    };
+
+    const low = avgBand(100, 400);
+    const mid = avgBand(400, 2000);
+    const high = avgBand(2000, 6000);
+    const total = low + mid + high;
+
+    if (total < 0.04) {
+        return {
+            viseme: "sil",
+            intensity: 0,
+            bands: { low, mid, high },
+        };
+    }
+
+    const intensity = Math.max(0.25, Math.min(1.0, rmsEnergy * 1.15));
+    const lowRatio = low / total;
+    const midRatio = mid / total;
+    const highRatio = high / total;
+
+    // Prioritize high-frequency fricatives/sibilants, then rounded vs open/spread vowels
+    let viseme = "aa";
+    if (highRatio > 0.36 && high > 0.08) {
+        viseme = high > mid * 1.15 ? "ch" : "fv";
+    } else if (lowRatio > 0.50 && midRatio < 0.36) {
+        viseme = low > 0.42 ? "oo" : "oh";
+    } else if (midRatio > 0.42 && highRatio > 0.18) {
+        viseme = "ee";
+    } else if (midRatio >= lowRatio) {
+        viseme = "aa";
+    } else {
+        viseme = "oh";
+    }
+
+    return {
+        viseme,
+        intensity: Math.round(intensity * 100) / 100,
+        bands: { low, mid, high },
     };
 }

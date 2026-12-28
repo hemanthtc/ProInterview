@@ -5,6 +5,8 @@ import {
     validateAndNormalizeVisemes,
     gateVisemesWithAudioEnergy,
     resolveSyncedVisemes,
+    computeCoarticulatedCue,
+    estimateVisemeFromFrequencyBands,
 } from "../src/utils/lipSync";
 import {
     SpeechRecognitionController,
@@ -834,5 +836,99 @@ describe("Voice, Microphone, and 3D Lip-Sync Repair Suite (15 Scenarios)", () =>
         expect(fake2.onerror).toBeNull();
         expect(fake2.onend).toBeNull();
         expect(controller2.start()).toBe(false);
+    });
+
+    // 16. Anticipatory coarticulation blending
+    it("16. computes anticipatory coarticulation blend during the tail of a phoneme", () => {
+        const cues = [
+            { viseme: "aa", time: 0.0, intensity: 0.9 },
+            { viseme: "oo", time: 0.2, intensity: 0.8 },
+            { viseme: "sil", time: 0.4, intensity: 0 },
+        ];
+
+        // Early in cue -> no blend yet
+        const early = computeCoarticulatedCue(cues, 0.05);
+        expect(early.viseme).toBe("aa");
+        expect(early.nextViseme).toBe("oo");
+        expect(early.blend).toBe(0);
+
+        // Final 35% of cue (0.18 out of 0.20) -> smoothly blends toward upcoming "oo"
+        const tail = computeCoarticulatedCue(cues, 0.18);
+        expect(tail.viseme).toBe("aa");
+        expect(tail.nextViseme).toBe("oo");
+        expect(tail.blend).toBeGreaterThan(0.2);
+        expect(tail.blend).toBeLessThanOrEqual(0.45);
+    });
+
+    // 17. Real-time 3-band FFT frequency estimation (low/mid/high) + silence gate
+    it("17. estimates rounded, open/spread, and sibilant visemes from 3 FFT bands and closes on silence", () => {
+        const sampleRate = 22050;
+        const fftSize = 256;
+        const binCount = fftSize / 2;
+        const hzPerBin = sampleRate / fftSize;
+
+        const makeSpectrum = (minHz: number, maxHz: number, level: number) => {
+            const arr = new Uint8Array(binCount);
+            for (let i = 0; i < binCount; i++) {
+                const hz = i * hzPerBin;
+                if (hz >= minHz && hz <= maxHz) arr[i] = level;
+            }
+            return arr;
+        };
+
+        // Low band (100-400 Hz) dominant -> rounded ("oo" / "oh")
+        const lowDom = estimateVisemeFromFrequencyBands({
+            frequencyData: makeSpectrum(100, 400, 200),
+            sampleRate,
+            fftSize,
+            rmsEnergy: 0.5,
+        });
+        expect(["oo", "oh"]).toContain(lowDom.viseme);
+
+        // Mid band (400-2000 Hz) dominant -> open vowel ("aa")
+        const midDom = estimateVisemeFromFrequencyBands({
+            frequencyData: makeSpectrum(400, 2000, 200),
+            sampleRate,
+            fftSize,
+            rmsEnergy: 0.6,
+        });
+        expect(midDom.viseme).toBe("aa");
+
+        // High band (2000-6000 Hz) dominant -> sibilant ("ch")
+        const highDom = estimateVisemeFromFrequencyBands({
+            frequencyData: makeSpectrum(2000, 6000, 200),
+            sampleRate,
+            fftSize,
+            rmsEnergy: 0.45,
+        });
+        expect(highDom.viseme).toBe("ch");
+
+        // Below silence threshold -> neutral "sil"
+        const silent = estimateVisemeFromFrequencyBands({
+            frequencyData: makeSpectrum(400, 2000, 200),
+            sampleRate,
+            fftSize,
+            rmsEnergy: 0.01,
+        });
+        expect(silent.viseme).toBe("sil");
+        expect(silent.intensity).toBe(0);
+    });
+
+    // 18. Shared AudioContext pre-decode cache reuses decoded AudioBuffer without re-decoding
+    it("18. pre-decodes AudioBuffer into the shared AudioContext cache and reuses it", async () => {
+        const mockCtx = createMockAudioContext();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (globalThis as any).window = { AudioContext: function () { return mockCtx; } };
+
+        const service = new AvatarAudioService();
+        const audio = makeValidAudioBase64(11);
+        const buf1 = await service.predecodeAudio(audio);
+        expect(buf1).not.toBeNull();
+        expect(mockCtx.decodeAudioData).toHaveBeenCalledTimes(1);
+
+        // Same chunk returns cached decode promise without invoking decodeAudioData again
+        const buf2 = await service.predecodeAudio(audio);
+        expect(buf2).toBe(buf1);
+        expect(mockCtx.decodeAudioData).toHaveBeenCalledTimes(1);
     });
 });

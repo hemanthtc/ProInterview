@@ -73,6 +73,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
     const isActiveRef = useRef(false);
     const hasStartedRef = useRef(false);
     const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const fallbackRafRef = useRef<number | null>(null);
     const boundaryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastVisemeUpdateRef = useRef(0);
     const lastVisemeValueRef = useRef("sil");
@@ -114,6 +115,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             clearInterval(fallbackTimerRef.current);
             fallbackTimerRef.current = null;
         }
+        if (fallbackRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(fallbackRafRef.current);
+            fallbackRafRef.current = null;
+        }
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
             try {
                 window.speechSynthesis.cancel();
@@ -123,6 +128,9 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
         avatarAudioService.liveLipSync.viseme = "sil";
         avatarAudioService.liveLipSync.intensity = 0;
         avatarAudioService.liveLipSync.energy = 0;
+        avatarAudioService.liveLipSync.nextViseme = "sil";
+        avatarAudioService.liveLipSync.nextIntensity = 0;
+        avatarAudioService.liveLipSync.blend = 0;
     }, []);
 
     const resetMouthState = useCallback(() => {
@@ -272,6 +280,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                     let fallbackWordIdx = 0;
 
                     const scheduleWordStep = (visemesForWord: string[], stepMs: number) => {
+                        if (fallbackRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+                            cancelAnimationFrame(fallbackRafRef.current);
+                            fallbackRafRef.current = null;
+                        }
                         if (fallbackTimerRef.current) {
                             clearInterval(fallbackTimerRef.current);
                             fallbackTimerRef.current = null;
@@ -279,33 +291,66 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         wordVisemes = visemesForWord;
                         wordVisemeIdx = 0;
 
-                        const applyNext = () => {
-                            if (requestId !== requestIdRef.current || settled) {
-                                if (fallbackTimerRef.current) {
-                                    clearInterval(fallbackTimerRef.current);
-                                    fallbackTimerRef.current = null;
-                                }
-                                return;
-                            }
-                            if (wordVisemeIdx >= wordVisemes.length) {
-                                live.viseme = "sil";
-                                live.intensity = 0;
-                                live.energy = 0;
-                                if (fallbackTimerRef.current) {
-                                    clearInterval(fallbackTimerRef.current);
-                                    fallbackTimerRef.current = null;
-                                }
-                                return;
-                            }
-                            const v = wordVisemes[wordVisemeIdx++];
-                            live.viseme = v;
-                            live.intensity = v === "aa" ? 0.85 : v === "oh" ? 0.78 : v === "oo" ? 0.74 : v === "mbp" ? 0.8 : 0.65;
-                            live.energy = v === "mbp" ? 0.25 : 0.75;
-                        };
+                        const stepSec = Math.max(0.045, stepMs / 1000);
+                        const getClock = () =>
+                            typeof avatarAudioService.getCurrentTime === "function"
+                                ? avatarAudioService.getCurrentTime()
+                                : Date.now() / 1000;
+                        const wordStart = getClock();
+                        const intensityFor = (v: string) =>
+                            v === "aa" ? 0.85 : v === "oh" ? 0.78 : v === "oo" ? 0.74 : v === "mbp" ? 0.8 : 0.65;
 
-                        applyNext();
-                        if (wordVisemes.length > 1) {
-                            fallbackTimerRef.current = setInterval(applyNext, Math.max(45, stepMs));
+                        if (typeof requestAnimationFrame === "function") {
+                            const tick = () => {
+                                if (requestId !== requestIdRef.current || settled) {
+                                    fallbackRafRef.current = null;
+                                    return;
+                                }
+                                const elapsed = Math.max(0, getClock() - wordStart);
+                                const idx = Math.floor(elapsed / stepSec);
+                                if (idx >= wordVisemes.length) {
+                                    live.viseme = "sil";
+                                    live.intensity = 0;
+                                    live.energy = 0;
+                                    live.nextViseme = "sil";
+                                    live.nextIntensity = 0;
+                                    live.blend = 0;
+                                    fallbackRafRef.current = null;
+                                    return;
+                                }
+                                const cur = wordVisemes[idx];
+                                const nxt = idx + 1 < wordVisemes.length ? wordVisemes[idx + 1] : "sil";
+                                const localProgress = (elapsed - idx * stepSec) / stepSec;
+                                live.viseme = cur;
+                                live.intensity = intensityFor(cur);
+                                live.energy = cur === "mbp" ? 0.25 : 0.75;
+                                live.nextViseme = nxt;
+                                live.nextIntensity = nxt === "sil" ? 0 : intensityFor(nxt);
+                                live.blend = localProgress > 0.65 ? ((localProgress - 0.65) / 0.35) * 0.45 : 0;
+                                fallbackRafRef.current = requestAnimationFrame(tick);
+                            };
+                            fallbackRafRef.current = requestAnimationFrame(tick);
+                        } else {
+                            const applyNext = () => {
+                                if (requestId !== requestIdRef.current || settled || wordVisemeIdx >= wordVisemes.length) {
+                                    live.viseme = "sil";
+                                    live.intensity = 0;
+                                    live.energy = 0;
+                                    if (fallbackTimerRef.current) {
+                                        clearInterval(fallbackTimerRef.current);
+                                        fallbackTimerRef.current = null;
+                                    }
+                                    return;
+                                }
+                                const v = wordVisemes[wordVisemeIdx++];
+                                live.viseme = v;
+                                live.intensity = intensityFor(v);
+                                live.energy = v === "mbp" ? 0.25 : 0.75;
+                            };
+                            applyNext();
+                            if (wordVisemes.length > 1) {
+                                fallbackTimerRef.current = setInterval(applyNext, Math.max(45, stepMs));
+                            }
                         }
                     };
 
@@ -474,9 +519,14 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         return;
                     }
 
-                    // Prefetch next sentence while current sentence plays
+                    // Prefetch AND pre-decode next sentence's AudioBuffer while current sentence plays
                     if (i + 1 < sentences.length) {
-                        nextPromise = fetchPreferredAudio(sentences[i + 1]);
+                        nextPromise = fetchPreferredAudio(sentences[i + 1]).then((nextPayload) => {
+                            if (nextPayload && !isStale() && typeof avatarAudioService.predecodeAudio === "function") {
+                                void avatarAudioService.predecodeAudio(nextPayload.audio_base64);
+                            }
+                            return nextPayload;
+                        });
                     }
 
                     let playback = await playPayload(payload, sentence);

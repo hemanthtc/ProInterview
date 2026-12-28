@@ -66,6 +66,8 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             mouthPress_R: 0,
             mouthStretch_L: 0,
             mouthStretch_R: 0,
+            mouthRollLower: 0,
+            mouthShrugLower: 0,
             browInnerUp: 0,
             browDown_L: 0,
             browDown_R: 0,
@@ -481,16 +483,72 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             setMorph("browDown_L", r.weights.browDown_L);
             setMorph("browDown_R", r.weights.browDown_R);
 
-            // 7.6 Word-Synced ARKit Lip-Sync (reads zero-lag liveLipSync directly at 60 FPS)
-            let targetJawOpen = 0;
-            let targetPucker = 0;
-            let targetSmile = 0;
-            let targetFunnel = 0;
-            let targetClose = 0;
-            let targetUpperUp = 0;
-            let targetLowerDown = 0;
-            let targetPress = 0;
-            let targetStretch = 0;
+            // 7.6 Phoneme-to-Viseme ARKit Lip-Sync with Coarticulation (reads zero-lag liveLipSync at 60 FPS)
+            const computeTargetPose = (viseme: string, intensityVal: number, energyFactor: number) => {
+                const pose = {
+                    jawOpen: 0,
+                    mouthPucker: 0,
+                    mouthSmile: 0,
+                    mouthFunnel: 0,
+                    mouthClose: 0,
+                    mouthUpperUp: 0,
+                    mouthLowerDown: 0,
+                    mouthPress: 0,
+                    mouthStretch: 0,
+                    mouthRollLower: 0,
+                    mouthShrugLower: 0,
+                };
+                if (!viseme || viseme === "sil" || intensityVal <= 0.02) return pose;
+
+                switch (viseme) {
+                    case "aa": // Open vowels (A, AA)
+                        pose.jawOpen = Math.min(0.62, 0.56 * intensityVal * energyFactor);
+                        pose.mouthLowerDown = 0.22 * intensityVal;
+                        pose.mouthUpperUp = 0.1 * intensityVal;
+                        pose.mouthFunnel = 0.12 * intensityVal;
+                        break;
+                    case "ee": // Spread vowels (E, I)
+                        pose.jawOpen = Math.min(0.3, 0.18 * intensityVal * energyFactor);
+                        pose.mouthSmile = 0.42 * intensityVal;
+                        pose.mouthStretch = 0.3 * intensityVal;
+                        pose.mouthUpperUp = 0.14 * intensityVal;
+                        pose.mouthLowerDown = 0.08 * intensityVal;
+                        break;
+                    case "oo": // Rounded vowels (O, U, W)
+                        pose.jawOpen = Math.min(0.3, 0.2 * intensityVal * energyFactor);
+                        pose.mouthPucker = 0.65 * intensityVal;
+                        pose.mouthFunnel = 0.4 * intensityVal;
+                        break;
+                    case "oh": // Open rounded vowels
+                        pose.jawOpen = Math.min(0.52, 0.46 * intensityVal * energyFactor);
+                        pose.mouthFunnel = 0.54 * intensityVal;
+                        pose.mouthPucker = 0.26 * intensityVal;
+                        break;
+                    case "ch": // Sibilants & Alveolars (S, Z, T, D, N, L)
+                        pose.jawOpen = Math.min(0.2, 0.14 * intensityVal * energyFactor);
+                        pose.mouthUpperUp = 0.14 * intensityVal;
+                        pose.mouthStretch = 0.14 * intensityVal;
+                        pose.mouthSmile = 0.12 * intensityVal;
+                        break;
+                    case "fv": // Labiodentals (F, V) — lower lip tucked toward upper teeth
+                        pose.jawOpen = 0.09 * intensityVal;
+                        pose.mouthRollLower = 0.34 * intensityVal;
+                        pose.mouthShrugLower = 0.22 * intensityVal;
+                        pose.mouthUpperUp = 0.12 * intensityVal;
+                        pose.mouthStretch = 0.16 * intensityVal;
+                        break;
+                    case "mbp": // Bilabials (M, B, P) — lips fully pressed/closed
+                        pose.jawOpen = 0.0;
+                        pose.mouthPress = 0.42 * intensityVal;
+                        pose.mouthClose = 0.14 * intensityVal;
+                        pose.mouthPucker = 0.1 * intensityVal;
+                        break;
+                    default:
+                        pose.jawOpen = Math.min(0.36, 0.26 * intensityVal * energyFactor);
+                        break;
+                }
+                return pose;
+            };
 
             const live = avatarAudioService.liveLipSync;
             const isSpeakingState = r.state === "speaking" || live.active;
@@ -498,61 +556,33 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             const rawIntensity = live.active ? live.intensity : r.visemeIntensity;
             const rawEnergy = live.active ? live.energy : r.audioEnergy;
 
-            // Scale cleanly down to 0 on silences (no artificial 0.35 open-mouth floor)
+            // Scale cleanly down to 0 on silences (no artificial open-mouth floor)
             const intensity = isSpeakingState && activeViseme !== "sil" ? Math.max(0, Math.min(1.0, rawIntensity)) : 0;
             const energyMod = isSpeakingState ? 0.35 + Math.max(0, Math.min(1.0, rawEnergy)) * 0.85 : 0;
+            const currentPose = computeTargetPose(activeViseme, intensity, energyMod);
 
-            if (isSpeakingState && activeViseme !== "sil" && intensity > 0.02) {
-                switch (activeViseme) {
-                    case "aa":
-                        targetJawOpen = Math.min(0.62, 0.56 * intensity * energyMod);
-                        targetLowerDown = 0.22 * intensity;
-                        targetUpperUp = 0.1 * intensity;
-                        targetFunnel = 0.14 * intensity;
-                        break;
-                    case "ee":
-                        targetJawOpen = Math.min(0.32, 0.2 * intensity * energyMod);
-                        targetSmile = 0.42 * intensity;
-                        targetStretch = 0.26 * intensity;
-                        targetUpperUp = 0.16 * intensity;
-                        targetLowerDown = 0.08 * intensity;
-                        break;
-                    case "oo":
-                        targetJawOpen = Math.min(0.34, 0.24 * intensity * energyMod);
-                        targetPucker = 0.62 * intensity;
-                        targetFunnel = 0.34 * intensity;
-                        break;
-                    case "oh":
-                        targetJawOpen = Math.min(0.54, 0.48 * intensity * energyMod);
-                        targetFunnel = 0.52 * intensity;
-                        targetPucker = 0.24 * intensity;
-                        break;
-                    case "ch":
-                        targetJawOpen = Math.min(0.28, 0.18 * intensity * energyMod);
-                        targetUpperUp = 0.18 * intensity;
-                        targetSmile = 0.18 * intensity;
-                        break;
-                    case "fv":
-                        targetJawOpen = 0.11 * intensity;
-                        targetLowerDown = 0.16 * intensity;
-                        targetUpperUp = 0.06 * intensity;
-                        targetStretch = 0.16 * intensity;
-                        break;
-                    case "mbp":
-                        targetJawOpen = 0.0;
-                        targetClose = 0.0; // Natural resting seal; prevents lower-lip overlap
-                        targetPress = 0.32 * intensity;
-                        targetPucker = 0.12 * intensity;
-                        break;
-                    default:
-                        targetJawOpen = Math.min(0.38, 0.28 * intensity * energyMod);
-                        break;
-                }
-            }
+            // Anticipatory coarticulation: subtly blend toward upcoming viseme during phoneme tail
+            const blend = isSpeakingState && live.active && live.blend ? Math.max(0, Math.min(0.45, live.blend)) : 0;
+            const nextPose =
+                blend > 0 && live.nextViseme
+                    ? computeTargetPose(live.nextViseme, Math.max(0, Math.min(1.0, live.nextIntensity ?? 0.65)), energyMod)
+                    : currentPose;
 
-            // Frame-rate-independent snappy exponential damping (closes briskly on sil/mbp)
-            const dampRate = !isSpeakingState || activeViseme === "sil" || activeViseme === "mbp" ? 32 : 24;
-            const mouthDamp = 1 - Math.exp(-dampRate * delta);
+            const targetJawOpen = THREE.MathUtils.lerp(currentPose.jawOpen, nextPose.jawOpen, blend);
+            const targetPucker = THREE.MathUtils.lerp(currentPose.mouthPucker, nextPose.mouthPucker, blend);
+            const targetSmile = THREE.MathUtils.lerp(currentPose.mouthSmile, nextPose.mouthSmile, blend);
+            const targetFunnel = THREE.MathUtils.lerp(currentPose.mouthFunnel, nextPose.mouthFunnel, blend);
+            const targetClose = THREE.MathUtils.lerp(currentPose.mouthClose, nextPose.mouthClose, blend);
+            const targetUpperUp = THREE.MathUtils.lerp(currentPose.mouthUpperUp, nextPose.mouthUpperUp, blend);
+            const targetLowerDown = THREE.MathUtils.lerp(currentPose.mouthLowerDown, nextPose.mouthLowerDown, blend);
+            const targetPress = THREE.MathUtils.lerp(currentPose.mouthPress, nextPose.mouthPress, blend);
+            const targetStretch = THREE.MathUtils.lerp(currentPose.mouthStretch, nextPose.mouthStretch, blend);
+            const targetRollLower = THREE.MathUtils.lerp(currentPose.mouthRollLower, nextPose.mouthRollLower, blend);
+            const targetShrugLower = THREE.MathUtils.lerp(currentPose.mouthShrugLower, nextPose.mouthShrugLower, blend);
+
+            // Frame-rate-independent lerp (~0.38–0.45 smoothing factor per 60 FPS frame)
+            const frameAlpha = !isSpeakingState || activeViseme === "sil" ? 0.38 : 0.45;
+            const mouthDamp = 1 - Math.pow(1 - frameAlpha, Math.max(0.25, delta * 60));
             r.weights.jawOpen = THREE.MathUtils.lerp(r.weights.jawOpen, targetJawOpen, mouthDamp);
             r.weights.mouthPucker = THREE.MathUtils.lerp(r.weights.mouthPucker, targetPucker, mouthDamp);
             r.weights.mouthSmile_L = THREE.MathUtils.lerp(r.weights.mouthSmile_L, targetSmile, mouthDamp);
@@ -567,10 +597,11 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             r.weights.mouthPress_R = THREE.MathUtils.lerp(r.weights.mouthPress_R, targetPress, mouthDamp);
             r.weights.mouthStretch_L = THREE.MathUtils.lerp(r.weights.mouthStretch_L, targetStretch, mouthDamp);
             r.weights.mouthStretch_R = THREE.MathUtils.lerp(r.weights.mouthStretch_R, targetStretch, mouthDamp);
+            r.weights.mouthRollLower = THREE.MathUtils.lerp(r.weights.mouthRollLower, targetRollLower, mouthDamp);
+            r.weights.mouthShrugLower = THREE.MathUtils.lerp(r.weights.mouthShrugLower, targetShrugLower, mouthDamp);
 
-            // Anatomical lip collision protection:
-            // Prevents mouthClose from pulling lower lip above the resting plane or upper lip
-            const maxSafeMouthClose = Math.max(0, (r.weights.jawOpen - 0.2) * 0.4);
+            // Anatomical lip collision protection: allow subtle seal on mbp while preventing lower-lip overlap
+            const maxSafeMouthClose = activeViseme === "mbp" ? 0.16 : Math.max(0, (r.weights.jawOpen - 0.18) * 0.4);
             const safeClose = Math.min(r.weights.mouthClose, maxSafeMouthClose);
 
             // Apply morph targets to the 3D head mesh (all verified present in facecap.glb)
@@ -588,6 +619,8 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
             setMorph("mouthPress_R", r.weights.mouthPress_R);
             setMorph("mouthStretch_L", r.weights.mouthStretch_L);
             setMorph("mouthStretch_R", r.weights.mouthStretch_R);
+            setMorph("mouthRollLower", r.weights.mouthRollLower);
+            setMorph("mouthShrugLower", r.weights.mouthShrugLower);
 
             // Update interactive orbit controls
             controls.update();

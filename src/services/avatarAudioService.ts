@@ -4,7 +4,12 @@
  * and synchronizes viseme cues precisely with audio playback for 3D digital human lip sync.
  */
 
-import { resolveSyncedVisemes, type LiveLipSyncState } from "@/utils/lipSync";
+import {
+    resolveSyncedVisemes,
+    computeCoarticulatedCue,
+    estimateVisemeFromFrequencyBands,
+    type LiveLipSyncState,
+} from "@/utils/lipSync";
 
 export interface VisemeCue {
     viseme: string;
@@ -75,16 +80,20 @@ export class AvatarAudioService {
     private activeResolve: ((result: PlaybackResult) => void) | null = null;
     private visibilityHandler: (() => void) | null = null;
     private stateChangeHandler: (() => void) | null = null;
+    private predecodeCache = new Map<string, Promise<AudioBuffer | null>>();
 
     /**
      * Zero-re-render mutable lip-sync state read directly by RealisticHumanRenderer's
-     * 60 FPS WebGL loop so mouth movement has zero React-render lag.
+     * 60 FPS WebGL loop so mouth movement has zero React-render lag and supports coarticulation.
      */
     public readonly liveLipSync: LiveLipSyncState = {
         active: false,
         viseme: "sil",
         intensity: 0,
         energy: 0,
+        nextViseme: "sil",
+        nextIntensity: 0,
+        blend: 0,
     };
 
     private resetLiveLipSync(): void {
@@ -92,6 +101,59 @@ export class AvatarAudioService {
         this.liveLipSync.viseme = "sil";
         this.liveLipSync.intensity = 0;
         this.liveLipSync.energy = 0;
+        this.liveLipSync.nextViseme = "sil";
+        this.liveLipSync.nextIntensity = 0;
+        this.liveLipSync.blend = 0;
+    }
+
+    private cacheKeyForAudio(audioBase64: string): string {
+        const len = audioBase64.length;
+        const head = audioBase64.slice(0, 32);
+        const tail = len > 32 ? audioBase64.slice(-32) : "";
+        return `${len}:${head}:${tail}`;
+    }
+
+    /**
+     * Exposes the shared Web Audio API clock so fallback animations stay synchronized
+     * on one master timeline without drift.
+     */
+    getCurrentTime(): number {
+        const ctx = this.audioCtx;
+        if (ctx && typeof ctx.currentTime === "number") {
+            return ctx.currentTime;
+        }
+        return (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000;
+    }
+
+    /**
+     * Pre-decodes a base64 audio chunk into an AudioBuffer ahead of playback so
+     * multi-sentence speech starts immediately with zero decode gap.
+     */
+    async predecodeAudio(audioBase64: string): Promise<AudioBuffer | null> {
+        if (typeof window === "undefined") return null;
+        const validation = validateAudioBase64(audioBase64);
+        if (!validation.ok) return null;
+
+        const ctx = this.getAudioContext();
+        if (!ctx) return null;
+
+        const key = this.cacheKeyForAudio(audioBase64);
+        const existing = this.predecodeCache.get(key);
+        if (existing) return existing;
+
+        const promise = ctx
+            .decodeAudioData(validation.bytes.buffer.slice(0) as ArrayBuffer)
+            .catch(() => {
+                this.predecodeCache.delete(key);
+                return null;
+            });
+
+        this.predecodeCache.set(key, promise);
+        if (this.predecodeCache.size > 12) {
+            const oldest = this.predecodeCache.keys().next().value;
+            if (oldest) this.predecodeCache.delete(oldest);
+        }
+        return promise;
     }
 
     private attachLifecycleListeners(ctx: AudioContext): void {
@@ -217,7 +279,15 @@ export class AvatarAudioService {
 
         let audioBuffer: AudioBuffer;
         try {
-            audioBuffer = await ctx.decodeAudioData(validation.bytes.buffer.slice(0) as ArrayBuffer);
+            const cacheKey = this.cacheKeyForAudio(audioBase64);
+            const cachedDecode = this.predecodeCache.get(cacheKey);
+            if (cachedDecode) {
+                this.predecodeCache.delete(cacheKey);
+                const predecoded = await cachedDecode;
+                audioBuffer = predecoded ?? (await ctx.decodeAudioData(validation.bytes.buffer.slice(0) as ArrayBuffer));
+            } else {
+                audioBuffer = await ctx.decodeAudioData(validation.bytes.buffer.slice(0) as ArrayBuffer);
+            }
         } catch (err) {
             if (myPlaybackId !== this.playbackId) {
                 return { status: "cancelled" };
@@ -251,8 +321,8 @@ export class AvatarAudioService {
             source.buffer = audioBuffer;
 
             const analyser = ctx.createAnalyser();
-            analyser.fftSize = 512;
-            analyser.smoothingTimeConstant = 0.2;
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.4;
 
             source.connect(analyser);
             analyser.connect(ctx.destination);
@@ -263,6 +333,9 @@ export class AvatarAudioService {
             this.liveLipSync.active = true;
 
             const energyData = new Float32Array(analyser.fftSize);
+            const hasFreqApi = typeof analyser.getByteFrequencyData === "function";
+            const freqData = hasFreqApi ? new Uint8Array(analyser.frequencyBinCount) : null;
+            const useRealtimeFrequencyBands = visemeSource === "silence" || syncedVisemes.length <= 1;
             let lastViseme = "sil";
             let lastIntensity = 0;
 
@@ -304,8 +377,8 @@ export class AvatarAudioService {
                 };
                 this.activeResolve = cancelActive;
 
-                // High-frequency synchronization loop driven by AudioContext.currentTime
-                const startTime = ctx.currentTime;
+                // High-frequency synchronization loop driven by shared AudioContext.currentTime
+                const scheduledStart = ctx.currentTime;
 
                 const checkVisemes = () => {
                     if (!this.isPlaying || myPlaybackId !== this.playbackId || settled) {
@@ -318,11 +391,14 @@ export class AvatarAudioService {
                         this.liveLipSync.viseme = "sil";
                         this.liveLipSync.intensity = 0;
                         this.liveLipSync.energy = 0;
+                        this.liveLipSync.nextViseme = "sil";
+                        this.liveLipSync.nextIntensity = 0;
+                        this.liveLipSync.blend = 0;
                         this.animFrameId = requestAnimationFrame(checkVisemes);
                         return;
                     }
 
-                    const elapsed = Math.max(0, ctx.currentTime - startTime);
+                    const elapsed = Math.max(0, ctx.currentTime - scheduledStart);
 
                     if (elapsed >= effectiveDuration) {
                         settle({ status: "completed", visemeSource }, true);
@@ -345,28 +421,40 @@ export class AvatarAudioService {
                         }
                     }
 
-                    // Find current active viseme cue using binary search
-                    let activeCue: VisemeCue = { viseme: "sil", time: 0, intensity: 0 };
-                    let lo = 0;
-                    let hi = syncedVisemes.length - 1;
-                    while (lo <= hi) {
-                        const mid = (lo + hi) >> 1;
-                        if (syncedVisemes[mid].time <= elapsed) {
-                            activeCue = syncedVisemes[mid];
-                            lo = mid + 1;
-                        } else {
-                            hi = mid - 1;
-                        }
-                    }
+                    let resolvedViseme = "sil";
+                    let resolvedIntensity = 0;
+                    let nextViseme = "sil";
+                    let nextIntensity = 0;
+                    let blend = 0;
 
-                    // Gate open-mouth visemes closed during real silence gaps in the audio
-                    const isSilentFrame = normalizedEnergy < 0.06 && activeCue.viseme !== "mbp";
-                    const resolvedViseme = isSilentFrame ? "sil" : activeCue.viseme;
-                    const resolvedIntensity = isSilentFrame ? 0 : activeCue.intensity;
+                    if (useRealtimeFrequencyBands && this.analyser && freqData) {
+                        // Raw audio without timestamps: real-time 3-band FFT estimation
+                        this.analyser.getByteFrequencyData(freqData);
+                        const est = estimateVisemeFromFrequencyBands({
+                            frequencyData: freqData,
+                            sampleRate: ctx.sampleRate || sampleRate,
+                            fftSize: this.analyser.fftSize,
+                            rmsEnergy: normalizedEnergy,
+                        });
+                        resolvedViseme = est.viseme;
+                        resolvedIntensity = est.intensity;
+                    } else {
+                        // Sorted timeline matched against AudioContext.currentTime with coarticulation
+                        const coart = computeCoarticulatedCue(syncedVisemes, elapsed);
+                        const isSilentFrame = normalizedEnergy < 0.06 && coart.viseme !== "mbp";
+                        resolvedViseme = isSilentFrame ? "sil" : coart.viseme;
+                        resolvedIntensity = isSilentFrame ? 0 : coart.intensity;
+                        nextViseme = isSilentFrame ? "sil" : coart.nextViseme;
+                        nextIntensity = isSilentFrame ? 0 : coart.nextIntensity;
+                        blend = isSilentFrame ? 0 : coart.blend;
+                    }
 
                     // Update zero-lag 60 FPS ref consumed directly by RealisticHumanRenderer
                     this.liveLipSync.viseme = resolvedViseme;
                     this.liveLipSync.intensity = resolvedIntensity;
+                    this.liveLipSync.nextViseme = nextViseme;
+                    this.liveLipSync.nextIntensity = nextIntensity;
+                    this.liveLipSync.blend = blend;
 
                     if (resolvedViseme !== lastViseme || Math.abs(resolvedIntensity - lastIntensity) > 0.05) {
                         lastViseme = resolvedViseme;
@@ -384,7 +472,7 @@ export class AvatarAudioService {
                 };
 
                 try {
-                    source.start(0);
+                    source.start(scheduledStart);
                     this.animFrameId = requestAnimationFrame(checkVisemes);
                 } catch (startErr) {
                     const msg = startErr instanceof Error ? startErr.message : "Audio source start failed";
@@ -419,6 +507,7 @@ export class AvatarAudioService {
      */
     dispose(): void {
         this.stopPlayback();
+        this.predecodeCache.clear();
         if (typeof document !== "undefined" && this.visibilityHandler) {
             document.removeEventListener("visibilitychange", this.visibilityHandler);
             this.visibilityHandler = null;
