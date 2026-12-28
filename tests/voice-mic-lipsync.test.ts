@@ -931,4 +931,52 @@ describe("Voice, Microphone, and 3D Lip-Sync Repair Suite (15 Scenarios)", () =>
         expect(buf2).toBe(buf1);
         expect(mockCtx.decodeAudioData).toHaveBeenCalledTimes(1);
     });
+
+    // 19. First-question synthesize() waits for WASM worker init instead of skipping straight to fallback
+    it("19. waits for Piper WASM init on the first call so Question 1 uses Tier 1 Web Worker", async () => {
+        vi.resetModules();
+        const validAudio = makeValidAudioBase64(13);
+
+        class ReadyWorker {
+            onmessage: ((e: MessageEvent) => void) | null = null;
+            onerror: ((e: ErrorEvent) => void) | null = null;
+            postMessage(data: { id: number; type: string }) {
+                if (data.type === "init") {
+                    setTimeout(() => {
+                        this.onmessage?.({ data: { id: data.id, type: "init_ok" } } as MessageEvent);
+                    }, 50);
+                } else if (data.type === "synthesize") {
+                    queueMicrotask(() => {
+                        this.onmessage?.({
+                            data: {
+                                id: data.id,
+                                type: "synthesize_ok",
+                                audio_base64: validAudio,
+                                duration_seconds: 1.2,
+                                sample_rate: 22050,
+                            },
+                        } as MessageEvent);
+                    });
+                }
+            }
+            terminate() {}
+        }
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (globalThis as any).window = {};
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (globalThis as any).Worker = ReadyWorker;
+
+        const { piperWasmService } = await import("../src/services/piperWasmService");
+        expect(piperWasmService.isReady()).toBe(false);
+
+        const synthPromise = piperWasmService.synthesize("Welcome to your first question.");
+        await vi.advanceTimersByTimeAsync(100);
+        const result = await synthPromise;
+
+        expect(piperWasmService.isReady()).toBe(true);
+        expect(result).not.toBeNull();
+        expect(result?.audio_base64).toBe(validAudio);
+        expect(result?.engine).toContain("Piper WASM Worker");
+    });
 });

@@ -185,11 +185,22 @@ class PiperWasmService {
         if (!cleanText) return null;
 
         try {
-            // Do not block the first AI reply waiting for the model download/init.
-            // Kick off background warmup and return null so server/browser TTS speaks immediately.
+            // Wait for Tier 1 WASM initialization (up to 12s) so Question 1 uses the Web Worker
+            // whenever possible (fast on repeat OPFS-cached visits). If a first-ever cold model
+            // download exceeds 12s, fall through to Tier 2 while init continues in the background.
             if (!this.ready) {
-                void this.init();
-                return null;
+                const initPromise = this.init();
+                let waitTimer: ReturnType<typeof setTimeout> | null = null;
+                const ready = await Promise.race<boolean>([
+                    initPromise,
+                    new Promise<boolean>((resolve) => {
+                        waitTimer = setTimeout(() => resolve(false), 12_000);
+                    }),
+                ]);
+                if (waitTimer) clearTimeout(waitTimer);
+                if (!ready) {
+                    return null;
+                }
             }
 
             const result = await this.sendWorkerRequest<{

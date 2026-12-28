@@ -242,71 +242,79 @@ export async function POST(req: NextRequest) {
         }
 
         const speed = typeof body.speed === "number" ? body.speed : 1.0;
+        const hasConfiguredTtsUrl = Boolean(process.env.TTS_SERVER_URL || process.env.PIPER_TTS_URL);
+        const shouldTryLocalServers =
+            process.env.NODE_ENV !== "production" ||
+            process.env.TTS_AUTO_SPAWN === "true" ||
+            hasConfiguredTtsUrl;
 
-        // 1. Primary dedicated engine: Standalone Piper TTS Microservice
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 6000);
+        // 1. Primary dedicated engine: Standalone Piper TTS Microservice (skipped on serverless prod without TTS_SERVER_URL)
+        if (shouldTryLocalServers) {
+            try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 6000);
 
-            const res = await fetch(STANDALONE_ENDPOINT, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ text: cleanText, speed }),
-                signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
+                const res = await fetch(STANDALONE_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text: cleanText, speed }),
+                    signal: controller.signal,
+                });
+                clearTimeout(timeoutId);
 
-            if (res.ok) {
-                const data = await res.json();
-                if (isValidAudioBase64(data?.audio_base64)) {
-                    return NextResponse.json(data);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (isValidAudioBase64(data?.audio_base64)) {
+                        return NextResponse.json(data);
+                    }
                 }
-            }
-        } catch {
-            // Port 8001 offline; trigger background auto-spawn and await readiness
-            const spawned = ensureTtsDaemonRunning();
-            if (spawned) {
-                const ready = await waitForServerReady(STANDALONE_HEALTH, 3000);
-                if (ready) {
-                    try {
-                        const retryRes = await fetch(STANDALONE_ENDPOINT, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ text: cleanText, speed }),
-                            signal: AbortSignal.timeout(5000),
-                        });
-                        if (retryRes.ok) {
-                            const data = await retryRes.json();
-                            if (isValidAudioBase64(data?.audio_base64)) {
-                                return NextResponse.json(data);
+            } catch {
+                // Port 8001 offline or still starting; spawn if needed and wait for readiness
+                // (fixes the race where GET /api/tts/synthesize already set isSpawningDaemon=true)
+                const spawned = ensureTtsDaemonRunning();
+                if (spawned || isSpawningDaemon) {
+                    const ready = await waitForServerReady(STANDALONE_HEALTH, 4500);
+                    if (ready) {
+                        try {
+                            const retryRes = await fetch(STANDALONE_ENDPOINT, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ text: cleanText, speed }),
+                                signal: AbortSignal.timeout(5000),
+                            });
+                            if (retryRes.ok) {
+                                const data = await retryRes.json();
+                                if (isValidAudioBase64(data?.audio_base64)) {
+                                    return NextResponse.json(data);
+                                }
                             }
-                        }
-                    } catch {}
+                        } catch {}
+                    }
                 }
             }
-        }
 
-        // 2. Secondary engine: HumanAI Lab full server (port 8000)
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 5000);
+            // 2. Secondary engine: HumanAI Lab full server (port 8000)
+            try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 5000);
 
-            const res8000 = await fetch(HUMAN_AI_ENDPOINT, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ text: cleanText, speed }),
-                signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
+                const res8000 = await fetch(HUMAN_AI_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text: cleanText, speed }),
+                    signal: controller.signal,
+                });
+                clearTimeout(timeoutId);
 
-            if (res8000.ok) {
-                const data = await res8000.json();
-                if (isValidAudioBase64(data?.audio_base64)) {
-                    return NextResponse.json(data);
+                if (res8000.ok) {
+                    const data = await res8000.json();
+                    if (isValidAudioBase64(data?.audio_base64)) {
+                        return NextResponse.json(data);
+                    }
                 }
+            } catch {
+                // Port 8000 not reachable
             }
-        } catch {
-            // Port 8000 not reachable
         }
 
         // 3. Cloud neural fallback: Sarvam AI TTS (if configured in production/cloud)
