@@ -161,7 +161,7 @@ code = code.slice(0, genStartIdx) + genReplacement + code.slice(genEndIdx + genE
 console.log('✓ Patch 11 (generateDataBatch section prompt with rules) applied.');
 
 fs.writeFileSync(bundlePath, code, 'utf8');
-const cacheBustedPath = 'public/synthetic-data-generator/assets/index-1a4c12c3.js';
+const cacheBustedPath = 'public/synthetic-data-generator/assets/index-322061c1.js';
 fs.writeFileSync(cacheBustedPath, code, 'utf8');
 console.log('All patches successfully applied to:', bundlePath, 'and', cacheBustedPath);
 console.log('Final code length:', code.length);
