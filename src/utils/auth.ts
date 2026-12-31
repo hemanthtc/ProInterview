@@ -28,8 +28,8 @@ export interface SessionPayload {
 export function createToken(payload: SessionPayload, isPwa?: boolean): string {
     const JWT_SECRET = getJwtSecret();
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
-    const duration = isPwa ? 365 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
-    const data = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + duration })).toString("base64url");
+    const duration = 7 * 24 * 60 * 60 * 1000;
+    const data = Buffer.from(JSON.stringify({ ...payload, nonce: crypto.randomUUID(), exp: Date.now() + duration })).toString("base64url");
     const signature = crypto.createHmac("sha256", JWT_SECRET).update(`${header}.${data}`).digest("base64url");
     return `${header}.${data}.${signature}`;
 }
@@ -57,7 +57,7 @@ export function verifyToken(token: string): SessionPayload | null {
         }
 
         const payload = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
-        if (payload.exp && Date.now() > payload.exp) return null;
+        if (!Number.isFinite(payload.exp) || Date.now() >= payload.exp || !["user","admin","employee"].includes(payload.role) || typeof payload.identifier !== "string") return null;
         return {
             identifier: payload.identifier,
             role: payload.role,
@@ -73,138 +73,77 @@ export function verifyToken(token: string): SessionPayload | null {
  * Prevents dropping cookies on localhost or HTTP deployments.
  */
 export function shouldSetSecureCookie(req?: NextRequest | Request): boolean {
-    if (process.env.COOKIE_INSECURE === "true") return false;
-    if (process.env.NODE_ENV !== "production") return false;
-    if (req) {
-        const proto = req.headers.get("x-forwarded-proto");
-        if (proto === "http") return false;
-        if (proto === "https") return true;
-        const urlProto = (req as any).nextUrl?.protocol || (req.url ? new URL(req.url).protocol : "");
-        if (urlProto === "http:") return false;
-        const host = req.headers.get("host") || "";
-        if (host.includes("localhost") || host.includes("127.0.0.1") || host.endsWith(".local")) return false;
-    }
-    const publicUrl = process.env.NEXT_PUBLIC_API_URL || "";
-    if (publicUrl.startsWith("http://localhost") || publicUrl.startsWith("http://127.0.0.1")) return false;
-    return true;
+    return process.env.NODE_ENV === "production";
 }
 
-/**
- * Sets the secure HttpOnly cookie containing the session token.
- */
-export async function setSessionCookie(payload: SessionPayload, isPwa?: boolean, req?: NextRequest | Request) {
-    const token = createToken(payload, isPwa);
-    const cookieStore = await cookies();
-    const durationSec = isPwa ? 365 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
-    const isSecure = shouldSetSecureCookie(req);
-    cookieStore.set("session", token, {
-        httpOnly: true,
-        secure: isSecure,
-        sameSite: "lax",
-        path: "/",
-        maxAge: durationSec
-    });
-    cookieStore.set("userLoggedIn", "true", {
-        httpOnly: false,
-        secure: isSecure,
-        sameSite: "lax",
-        path: "/",
-        maxAge: durationSec
-    });
+const digest = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
+
+async function accounts(role: AccountType) {
+    const {default: connectDB} = await import("./db");
+    await connectDB();
+    const model = role === "admin" ? (await import("@/models/OrgAdmin")).default :
+        role === "employee" ? (await import("@/models/OrgEmployee")).default : (await import("@/models/User")).default;
+    return model.db.getClient().db(model.db.name).collection<{
+        identifier:string; isVerified:boolean; sessions:string[]; isOnline?:boolean;
+    }>(model.collection.name);
 }
 
-/**
- * Clears the session cookie.
- */
-export async function clearSessionCookie(req?: NextRequest | Request) {
-    try {
-        const cookieStore = await cookies();
-        const isSecure = shouldSetSecureCookie(req);
-        cookieStore.set("session", "", {
-            httpOnly: true,
-            secure: isSecure,
-            sameSite: "lax",
-            path: "/",
-            expires: new Date(0)
-        });
-        cookieStore.set("userLoggedIn", "", {
-            httpOnly: false,
-            secure: isSecure,
-            sameSite: "lax",
-            path: "/",
-            expires: new Date(0)
-        });
-    } catch {
-        // cookies() is only available within an active Next.js request context
-    }
+// The client only stores a selector. The matching secret stays in an HttpOnly cookie.
+// Separate cookies preserve concurrent tabs without making the selector a bearer credential.
+export async function setSessionCookie(payload: SessionPayload, isPwa?: boolean, req?: Request) {
+    const token = createToken(payload);
+    const selector = digest(token);
+    const collection = await accounts(payload.role);
+    const saved = await collection.updateOne({identifier:payload.identifier, isVerified:true},
+        {$push:{sessions:{$each:[selector],$slice:-10}}});
+    if (!saved.matchedCount) throw new Error("No verified account");
+    const jar = await cookies();
+    const options = {httpOnly:true, secure:shouldSetSecureCookie(req), sameSite:"lax" as const, path:"/", maxAge:604800};
+    jar.set("pi_"+selector,token,options);
+    jar.set("session",selector,options);
+    jar.set("userLoggedIn","true",{...options,httpOnly:false});
+    return selector;
 }
 
-/**
- * Helper to verify requests inside Next.js route handlers.
- * Verifies tab-specific Authorization: Bearer <token> or x-session-token headers FIRST,
- * preventing a shared browser cookie from overriding an independent tab's session.
- * Falls back to HttpOnly session cookie only when no tab-scoped header is provided.
- */
+async function cookieValue(name:string, req?:Request) {
+    const raw = req?.headers?.get("cookie");
+    if (raw) return raw.split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1);
+    try {return (await cookies()).get(name)?.value} catch {return undefined}
+}
+
+export async function sessionSelector(req?:Request) {
+    const h = req?.headers ?? await headers();
+    const explicit = h.get("x-tab-selector");
+    if (!explicit && (h.has("authorization") || h.has("x-session-token"))) return null;
+    const value = explicit || await cookieValue("session",req);
+    return value && /^[0-9a-f]{64}$/.test(value) ? value : null;
+}
+
 export async function getVerifiedSession(req?: NextRequest | Request): Promise<SessionPayload | null> {
-    try {
-        // 1. PRIORITY 1: Check Authorization: Bearer <token> or x-session-token headers
-        let authHeader: string | null = null;
-        if (req?.headers) {
-            authHeader = req.headers.get("authorization") || req.headers.get("x-session-token");
-        }
-        if (!authHeader) {
-            try {
-                const headerStore = await headers();
-                authHeader = headerStore.get("authorization") || headerStore.get("x-session-token");
-            } catch {}
-        }
-
-        if (authHeader) {
-            let token = authHeader.trim();
-            if (token.startsWith("Bearer ")) {
-                token = token.slice(7).trim();
-            }
-            if (token) {
-                const verified = verifyToken(token);
-                if (verified) return verified;
-                // An explicit tab token was provided but failed verification (e.g., expired or revoked).
-                // Do NOT fall back to a shared cookie from another user/tab!
-                return null;
-            }
-        }
-
-        // 2. PRIORITY 2: Fallback to HttpOnly session cookie when no tab-specific header was sent
-        try {
-            const cookieStore = await cookies();
-            const cookieToken = cookieStore.get("session")?.value;
-            if (cookieToken) {
-                const verified = verifyToken(cookieToken);
-                if (verified) return verified;
-            }
-        } catch {}
-
-        // Also check req.cookies directly if NextRequest was provided
-        if (req && "cookies" in req && typeof (req as any).cookies?.get === "function") {
-            const reqCookieToken = (req as any).cookies.get("session")?.value;
-            if (reqCookieToken) {
-                const verified = verifyToken(reqCookieToken);
-                if (verified) return verified;
-            }
-        }
-
-        // Fallback: Parse raw "cookie" header directly (crucial for proxies, Edge, and standard Request)
-        const rawCookie = req?.headers?.get("cookie");
-        if (rawCookie) {
-            const match = rawCookie.match(/(?:^|;\s*)session=([^;]+)/);
-            if (match) {
-                const verified = verifyToken(match[1]);
-                if (verified) return verified;
-            }
-        }
-
-        return null;
-    } catch {
-        return null;
-    }
+    const selector = await sessionSelector(req);
+    if (!selector) return null;
+    const token = await cookieValue("pi_"+selector,req);
+    if (!token || digest(token)!==selector) return null;
+    const payload = verifyToken(token);
+    if (!payload) return null;
+    const collection = await accounts(payload.role);
+    const found = await collection.findOne({identifier:payload.identifier,isVerified:true,sessions:selector},{projection:{_id:1}});
+    return found ? payload : null;
 }
 
+export async function clearSessionCookie(req?:Request, response?: import("next/server").NextResponse) {
+    const selector = await sessionSelector(req);
+    const session = await getVerifiedSession(req);
+    if (session && selector) {
+        const collection = await accounts(session.role);
+        await collection.updateOne({identifier:session.identifier},{$pull:{sessions:selector},
+            ...(session.isOrganization ? {$set:{isOnline:false}} : {})});
+    }
+    const jar = response?.cookies ?? await cookies();
+    const options = {httpOnly:true,secure:shouldSetSecureCookie(req),sameSite:"lax" as const,path:"/",maxAge:0};
+    if (selector) jar.set("pi_"+selector,"",options);
+    if (!selector || selector===await cookieValue("session",req)) {
+        jar.set("session","",options);
+        jar.set("userLoggedIn","",{...options,httpOnly:false});
+    }
+}

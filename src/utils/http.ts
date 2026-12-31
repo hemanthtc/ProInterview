@@ -113,6 +113,11 @@ export const aptitudeQuizBodySchema = z.object({
     domain: z.enum(["tech_software", "core_engineering", "business_management"]).optional(),
 });
 
+export const assessmentTargets = z.object({
+    roles: z.array(z.string().trim().min(1).max(100)).min(1).max(3),
+    companies: z.array(z.string().trim().min(1).max(100)).min(1).max(3),
+});
+
 export const mockTestBodySchema = z.object({
     aptitudePath: z.enum(["onCampus", "offCampus"]),
     role: z.string().optional(),

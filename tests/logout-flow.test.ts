@@ -83,7 +83,8 @@ describe("Logout Flow & Session Invalidation", () => {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    cookie: `session=${tokenOtherUser}; userLoggedIn=true`,
+                    cookie: `session=${"a".repeat(64)}; userLoggedIn=true`,
+                    "x-tab-selector": "b".repeat(64),
                 },
                 body: JSON.stringify({ identifier: "myuser@prointerview.ai", global: false, tabOnly: true }),
             });

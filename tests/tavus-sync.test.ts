@@ -10,6 +10,13 @@ import {
     type DailyParticipantLike,
 } from "../src/utils/tavusController";
 
+vi.mock("../src/utils/db",()=>({default:async()=>{}}));
+vi.mock("mongoose",()=>({default:{connection:{collection:()=>({
+    findOne:async ({owner,conversationId}:{owner:string,conversationId:string})=>
+        owner==="user:user@example.com" && ["conv_one","conv_two"].includes(conversationId) ? {owner} : null,
+    deleteOne:async()=>({})
+})}}}));
+
 describe("Tavus WebRTC Sync & Session Safety (Offline / 0 Credits)", () => {
     const origFetch = globalThis.fetch;
     const origApiKey = process.env.TAVUS_API_KEY;
@@ -144,7 +151,7 @@ describe("Tavus WebRTC Sync & Session Safety (Offline / 0 Credits)", () => {
     it("/api/tavus-stream ends only the specified session (accepts conversation_id and legacy conversationId)", async () => {
         vi.resetModules();
         vi.doMock("../src/utils/auth", () => ({
-            getVerifiedSession: vi.fn(async () => ({ identifier: "user@example.com" })),
+            getVerifiedSession: vi.fn(async () => ({ identifier: "user@example.com",role:"user" })),
         }));
 
         const calledUrls: string[] = [];
@@ -188,13 +195,17 @@ describe("Tavus WebRTC Sync & Session Safety (Offline / 0 Credits)", () => {
             })
         );
         expect(res3.status).toBe(400);
+        const foreign=await POST(new NextRequest("http://localhost:3000/api/tavus-stream", {
+            method:"POST",body:JSON.stringify({action:"end",conversation_id:"foreign"})
+        }));
+        expect(foreign.status).toBe(404);
         expect(calledUrls).toEqual([]);
     });
 
-    it("/api/tavus-stream does not wipe active sessions on unrelated HTTP 400 errors, only on max concurrent conversations", async () => {
+    it("/api/tavus-stream preserves active sessions on invalid requests and capacity errors", async () => {
         vi.resetModules();
         vi.doMock("../src/utils/auth", () => ({
-            getVerifiedSession: vi.fn(async () => ({ identifier: "user@example.com" })),
+            getVerifiedSession: vi.fn(async () => ({ identifier: "user@example.com",role:"user" })),
         }));
 
         const called: Array<{ url: string; method: string }> = [];
@@ -220,7 +231,7 @@ describe("Tavus WebRTC Sync & Session Safety (Offline / 0 Credits)", () => {
         expect(resBad.status).toBe(500);
         expect(called.filter((c) => c.method === "GET")).toHaveLength(0); // never wiped active sessions
 
-        // Now verify max concurrent conversations DOES trigger cleanup + retry
+        // Now verify max concurrent conversations never triggers global cleanup
         called.length = 0;
         let createAttempt = 0;
         globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -251,11 +262,8 @@ describe("Tavus WebRTC Sync & Session Safety (Offline / 0 Credits)", () => {
                 headers: { "Content-Type": "application/json" },
             })
         );
-        expect(resRetry.status).toBe(200);
-        expect(await resRetry.json()).toEqual({
-            conversation_id: "conv_new",
-            conversation_url: "https://tavus.daily.co/conv_new",
-        });
-        expect(called.some((c) => c.url.endsWith("/conv_stale/end"))).toBe(true);
+        expect(resRetry.status).toBe(429);
+        expect(createAttempt).toBe(1);
+        expect(called).toEqual([{url:"https://tavusapi.com/v2/conversations",method:"POST"}]);
     });
 });

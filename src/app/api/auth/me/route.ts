@@ -3,7 +3,7 @@ import connectDB from "@/utils/db";
 import User from "@/models/User";
 import OrgAdmin from "@/models/OrgAdmin";
 import OrgEmployee from "@/models/OrgEmployee";
-import { getVerifiedSession, createToken } from "@/utils/auth";
+import { getVerifiedSession, sessionSelector } from "@/utils/auth";
 import type { AccountType } from "@/types/auth";
 
 export const dynamic = "force-dynamic";
@@ -35,12 +35,7 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({ authenticated: false, error: "Account not found" }, { status: 404 });
         }
 
-        const token = createToken({
-            identifier: account.identifier,
-            role: (orgRole || "user") as AccountType,
-            isOrganization
-        });
-
+        const token = await sessionSelector(req);
         return NextResponse.json({
             authenticated: true,
             success: true,

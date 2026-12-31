@@ -1,3 +1,4 @@
+import { lookupVariant } from "@/utils/assessmentStore";
 import { NextRequest, NextResponse } from "next/server";
 import { CODING_PROBLEMS, getProblemPublic, progressivePath } from "@/data/codingProblems";
 import { buildFunctionHarness, compareOutputs, normalizeStdout } from "@/utils/codingHarness";
@@ -91,7 +92,9 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const problem = CODING_PROBLEMS.find((p) => p.id === problemId);
+        const problem = typeof problemId === "string" && problemId.startsWith("variant-")
+            ? await lookupVariant(problemId,session.role+":"+session.identifier)
+            : CODING_PROBLEMS.find((p) => p.id === problemId);
         if (!problem) return NextResponse.json({ error: "Unknown problem" }, { status: 404 });
         if (!code || typeof code !== "string") {
             return NextResponse.json({ error: "code required" }, { status: 400 });
@@ -121,7 +124,7 @@ export async function POST(req: NextRequest) {
                     passed,
                     input: hidden ? "[hidden]" : test.input,
                     expected: hidden ? "[hidden]" : test.expected,
-                    output: hidden && !passed ? "[hidden failure]" : run.stderr || output,
+                    output: hidden ? "[hidden]" : run.stderr || output,
                     hidden,
                 });
             }
@@ -182,7 +185,7 @@ export async function POST(req: NextRequest) {
                 passed,
                 input: hidden ? "[hidden]" : allTests[i].input,
                 expected: hidden ? "[hidden]" : allTests[i].expected,
-                output: hidden && !passed ? "[hidden failure]" : r.error || r.output,
+                output: hidden ? "[hidden]" : r.error || r.output,
                 hidden,
             };
         });

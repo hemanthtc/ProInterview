@@ -146,7 +146,7 @@ describe("storage session auto-logout sync", () => {
         vi.unstubAllGlobals();
     });
 
-    it("verifies getVerifiedSession accepts Authorization Bearer header fallback", async () => {
+    it("verifies getVerifiedSession rejects a bearer token without its HttpOnly cookie", async () => {
         const { createToken, getVerifiedSession } = await import("../src/utils/auth");
         process.env.JWT_SECRET = "test-secret-key-with-at-least-32-chars!!";
         const token = createToken({
@@ -166,8 +166,7 @@ describe("storage session auto-logout sync", () => {
         } as any;
 
         const session = await getVerifiedSession(fakeReq);
-        expect(session).not.toBeNull();
-        expect(session?.identifier).toBe("bearer-user@example.com");
+        expect(session).toBeNull();
     });
 });
 

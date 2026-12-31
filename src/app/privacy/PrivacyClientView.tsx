@@ -156,8 +156,7 @@ export default function PrivacyClientView() {
                     <h2 className={`text-lg font-bold ${titleClass}`}>Where it is stored</h2>
                     <p>
                         Account and progress data live in MongoDB Atlas when configured. Profile files, resumes, and some
-                        session archives may be stored in Amazon S3. Data in transit should be protected with HTTPS on the
-                        host you deploy to. Field-level encryption at rest is not applied beyond what MongoDB Atlas and AWS
+                        session archives may be stored in Amazon S3. Field-level encryption at rest is not applied beyond what MongoDB Atlas and AWS
                         provide by default.
                     </p>
                 </section>
@@ -188,8 +187,7 @@ export default function PrivacyClientView() {
                 <section className={`space-y-3 text-sm leading-relaxed p-6 rounded-2xl border transition-colors ${cardClass}`}>
                     <h2 className={`text-lg font-bold ${titleClass}`}>Contact</h2>
                     <p>
-                        For privacy requests, use the in-app feedback channel or the support email you publish for your
-                        deployment. This notice is a product disclosure for operators of this codebase, not legal advice.
+                        For privacy requests, use the in-app feedback channel. Please leave out passwords and verification codes.
                     </p>
                 </section>
 

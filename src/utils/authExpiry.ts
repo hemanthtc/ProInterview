@@ -25,7 +25,7 @@ export function handleSessionExpired(customMessage?: string): void {
         }
 
         // 4. Clean navigation to login with expired param
-        const currentPath = window.location.pathname;
+        const currentPath = window.location.pathname + window.location.search;
         const redirectParam = currentPath && currentPath !== "/login" && currentPath !== "/" ? `&redirect=${encodeURIComponent(currentPath)}` : "";
         // Full page reload intentionally clears all in-memory client state on auth expiration
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination
@@ -38,7 +38,7 @@ export function handleSessionExpired(customMessage?: string): void {
 }
 
 /**
- * Retrieves the stored session token (used as Bearer token).
+ * Retrieves the stored non-secret tab selector.
  */
 export function getStoredSessionToken(): string | null {
     return getStorageItem("sessionToken");
@@ -46,7 +46,7 @@ export function getStoredSessionToken(): string | null {
 
 /**
  * An authenticated fetch wrapper that:
- * 1. Automatically attaches the Authorization: Bearer <sessionToken> and x-session-token headers.
+ * 1. Automatically attaches the same-origin tab selector.
  * 2. Ensures cookies are included with requests.
  * 3. Intercepts HTTP 401 (Unauthorized) responses for authenticated users and safely triggers session renewal or clean redirection.
  */
@@ -54,14 +54,9 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
     const token = getStoredSessionToken();
     const headers = new Headers(init?.headers || {});
 
-    // Inject Bearer and custom session headers if available
-    if (token) {
-        if (!headers.has("authorization") && !headers.has("Authorization")) {
-            headers.set("Authorization", `Bearer ${token}`);
-        }
-        if (!headers.has("x-session-token")) {
-            headers.set("x-session-token", token);
-        }
+    if (typeof window !== "undefined" && token && /^[a-f0-9]{64}$/.test(token)) {
+        const url = new URL(input instanceof Request ? input.url : String(input),window.location.href);
+        if (url.origin === window.location.origin && url.pathname.startsWith("/api/")) headers.set("x-tab-selector",token);
     }
 
     const modifiedInit: RequestInit = {

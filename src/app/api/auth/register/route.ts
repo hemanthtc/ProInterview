@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
             type?: "email" | "phone";
         };
 
-        if (!identifier || !password || !displayName || !type) {
+        if (typeof identifier !== "string" || typeof password !== "string" || !identifier || !password || !displayName || !type) {
             return NextResponse.json({ error: "Please fill in all registration fields." }, { status: 400 });
         }
 
@@ -44,14 +44,18 @@ export async function POST(req: NextRequest) {
         const generatedOtp = generateOtp();
         const hashedOtp = await hashOtp(generatedOtp);
         const otpExpires = otpExpiry();
+        if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) {
+            return NextResponse.json({error:"Use at least 8 characters and at most 72 bytes."},{status:400});
+        }
         const hashedPassword = await bcryptjs.hash(password, 10);
 
         await User.findOneAndUpdate(
-            { identifier },
+            { identifier, isVerified: { $ne: true } },
             {
                 password: hashedPassword,
                 displayName,
                 type,
+                otpPurpose: "register",
                 otpCode: hashedOtp,
                 otpExpires,
                 isVerified: false,
@@ -59,23 +63,10 @@ export async function POST(req: NextRequest) {
             { upsert: true, returnDocument: 'after' }
         );
 
-        let isSimulation = false;
-        if (type === "email") {
-            const sent = await sendVerificationEmail(identifier, generatedOtp, displayName);
-            if (!sent) {
-                console.warn(`[Register] Email verification to ${identifier} failed or SMTP is not configured. Falling back to inline passcode mode for deployment resilience.`);
-                isSimulation = true;
-            }
+        if (!await sendVerificationEmail(identifier, generatedOtp, displayName)) {
+            return NextResponse.json({ error: "Unable to deliver a verification code. Please retry later." }, { status: 503 });
         }
-
-        const responseData: OtpSendResponse = {
-            success: true,
-            message: isSimulation
-                ? "SMTP service not configured or failed to deliver. Verification code generated."
-                : "Verification code sent.",
-            ...(isSimulation ? { otpCode: generatedOtp } : {})
-        };
-        return NextResponse.json(responseData);
+        return NextResponse.json({ success: true, message: "Verification code sent." });
     } catch (error: unknown) {
         console.error("Registration API error:", error);
         const message = error instanceof Error ? error.message : "Internal server error";

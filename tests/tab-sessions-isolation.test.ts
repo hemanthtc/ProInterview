@@ -3,6 +3,14 @@ import { createToken, verifyToken, getVerifiedSession } from "../src/utils/auth"
 import { initTabSession, getCurrentTabId, resetTabSessionForTesting, TAB_AUTH_KEYS } from "../src/utils/tabSession";
 import { getStorageItem, setStorageItem, removeStorageItem, getScopedKey } from "../src/utils/storage";
 
+import {createHash} from "node:crypto";
+const key = (value:string)=>createHash("sha256").update(value).digest("hex");
+const jar = (...tokens:string[])=>tokens.map(t=>"pi_"+key(t)+"="+t).join("; ");
+vi.mock("../src/utils/db",()=>({default:async()=>{}}));
+vi.mock("../src/models/User",()=>({default:{collection:{name:"users"},db:{
+    getClient:()=>({db:()=>({collection:()=>({findOne:async()=>({_id:"user"})})})})
+}}}));
+
 // Setup JWT_SECRET for test environment
 process.env.JWT_SECRET = "ci-build-secret-key-with-at-least-32-chars-test-secret!";
 
@@ -72,12 +80,12 @@ describe("ProInterview Independent User Sessions Per Browser Tab", () => {
             tabB.sessionStorage.setItem("userLoggedIn", "true");
 
             // Shared browser cookie: points to the most recent login (User B)
-            const sharedCookie = `session=${tokenB}; userLoggedIn=true`;
+            const sharedCookie = `session=${key(tokenB)}; ${jar(tokenA,tokenB)}; userLoggedIn=true`;
 
             // 3. Verify Tab A sends its own token, and server resolves Tab A as User A (NOT overridden by shared cookie)
             const reqFromTabA = {
                 headers: new Headers({
-                    authorization: `Bearer ${tokenA}`,
+                    "x-tab-selector": key(tokenA),
                     cookie: sharedCookie,
                 }),
                 cookies: {
@@ -92,7 +100,7 @@ describe("ProInterview Independent User Sessions Per Browser Tab", () => {
             // 4. Verify Tab B sends its own token, and server resolves Tab B as User B
             const reqFromTabB = {
                 headers: new Headers({
-                    authorization: `Bearer ${tokenB}`,
+                    "x-tab-selector": key(tokenB),
                     cookie: sharedCookie,
                 }),
                 cookies: {
@@ -170,7 +178,7 @@ describe("ProInterview Independent User Sessions Per Browser Tab", () => {
 
             // Verify Tab B server requests still succeed
             const reqTabB = {
-                headers: new Headers({ authorization: `Bearer ${tokenB}` }),
+                headers: new Headers({ cookie:jar(tokenB), "x-tab-selector": key(tokenB) }),
             } as any;
             const verifiedB = await getVerifiedSession(reqTabB);
             expect(verifiedB?.identifier).toBe("userb@prointerview.ai");
@@ -193,7 +201,7 @@ describe("ProInterview Independent User Sessions Per Browser Tab", () => {
 
             const req = {
                 headers: new Headers({
-                    authorization: `Bearer ${tokenB}`,
+                    "x-tab-selector": key(tokenB), cookie:jar(tokenB),
                 }),
             } as any;
 

@@ -3,7 +3,7 @@ import connectDB from "@/utils/db";
 import User from "@/models/User";
 import OrgAdmin from "@/models/OrgAdmin";
 import OrgEmployee from "@/models/OrgEmployee";
-import { setSessionCookie, createToken, shouldSetSecureCookie } from "@/utils/auth";
+import { setSessionCookie } from "@/utils/auth";
 import { verifyOtp } from "@/utils/otp";
 import { rateLimit } from "@/utils/rateLimit";
 import type { AccountType, AuthFlowType } from "@/types/auth";
@@ -35,10 +35,13 @@ export async function POST(req: NextRequest) {
             isPwa?: boolean;
         };
 
-        if (!identifier || !otp || !flowType) {
+        if (!identifier || !otp || !flowType || !["register","login","forgot_password"].includes(flowType)) {
             return NextResponse.json({ error: "Missing required verification fields." }, { status: 400 });
         }
 
+        if (typeof identifier !== "string" || !["user","admin","employee"].includes(accountType)) {
+            return NextResponse.json({error:"Invalid account."},{status:400});
+        }
         const rl = rateLimit(`verify-otp:${identifier.toLowerCase()}`, { limit: 10, windowMs: 15 * 60 * 1000 });
         if (!rl.allowed) {
             return NextResponse.json(
@@ -47,7 +50,7 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const { account, isOrganization, orgRole } = await findAccountByType(identifier, accountType);
+        let { account, isOrganization, orgRole } = await findAccountByType(identifier, accountType);
 
         if (!account) {
             return NextResponse.json({ error: "No account found for this credential." }, { status: 404 });
@@ -55,7 +58,7 @@ export async function POST(req: NextRequest) {
 
         // Check expiry FIRST — avoids confusing UX where correct-but-expired OTP
         // passes the hash check before failing on the expiry gate
-        if (!account.otpExpires || new Date() > account.otpExpires) {
+        if (typeof otp !== "string" || account.otpPurpose !== flowType || !account.otpExpires || new Date() > account.otpExpires) {
             return NextResponse.json({ error: "Verification code has expired. Please request a new one." }, { status: 400 });
         }
 
@@ -66,22 +69,22 @@ export async function POST(req: NextRequest) {
 
         // If login or register flow, verify and clear OTP
         if (flowType === "register" || flowType === "login") {
-            account.isVerified = true;
-            account.otpCode = undefined;
-            account.otpExpires = undefined;
-            if (accountType === "admin" || accountType === "employee") {
-                (account as { isOnline?: boolean; lastActive?: Date }).isOnline = true;
-                (account as { isOnline?: boolean; lastActive?: Date }).lastActive = new Date();
-            } else if (accountType === "user") {
+            const consumed = await account.collection.updateOne({
+                _id: account._id, otpCode: account.otpCode, otpPurpose: flowType, otpExpires: { $gt: new Date() }
+            }, { $set: {isVerified:true, ...(isOrganization ? {isOnline:true,lastActive:new Date()} : {})}, $unset: {otpCode:"",otpExpires:"",otpPurpose:""} });
+            if (!consumed.modifiedCount) return NextResponse.json({error:"Request a new code."},{status:400});
+            account = (await findAccountByType(identifier,orgRole)).account;
+            if (!account?.isVerified) return NextResponse.json({error:"Account unavailable."},{status:401});
+            if (orgRole === "user") {
                 const { checkAndDegradeSubscription } = await import("@/utils/subscription");
-                await checkAndDegradeSubscription(account as any);
+                await checkAndDegradeSubscription(account as import("@/models/User").IUser);
             }
-            await account.save();
 
+            let token;
             try {
-                await setSessionCookie({
+                token = await setSessionCookie({
                     identifier: account.identifier,
-                    role: accountType as AccountType,
+                    role: orgRole,
                     isOrganization
                 }, isPwa, req);
             } catch (cookieErr) {
@@ -91,15 +94,6 @@ export async function POST(req: NextRequest) {
                     { status: 500 }
                 );
             }
-
-            const token = createToken({
-                identifier: account.identifier,
-                role: accountType as AccountType,
-                isOrganization
-            }, isPwa);
-
-            const durationSec = isPwa ? 365 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
-            const isSecure = shouldSetSecureCookie(req);
 
             const response = NextResponse.json({
                 success: true,
@@ -128,22 +122,6 @@ export async function POST(req: NextRequest) {
                     phone: (account as any).phone || "",
                     educationData: (account as any).educationData || null,
                 }
-            });
-
-            // Explicitly set both HttpOnly session cookie and client-readable userLoggedIn cookie
-            response.cookies.set("session", token, {
-                httpOnly: true,
-                secure: isSecure,
-                sameSite: "lax",
-                path: "/",
-                maxAge: durationSec
-            });
-
-            response.cookies.set("userLoggedIn", "true", {
-                path: "/",
-                maxAge: durationSec,
-                sameSite: "lax",
-                secure: isSecure
             });
 
             return response;

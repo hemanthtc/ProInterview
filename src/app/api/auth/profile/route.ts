@@ -22,12 +22,12 @@ function getModel(accountType: string): mongoose.Model<any> {
     }
 }
 
-async function verifyUserAccess(req: NextRequest, targetIdentifier: string): Promise<{ authorized: boolean; status: number; error: string }> {
+async function verifyUserAccess(req: NextRequest, targetIdentifier: string, accountType: string): Promise<{ authorized: boolean; status: number; error: string }> {
     const session = await getVerifiedSession(req);
     if (!session) {
         return { authorized: false, status: 401, error: "Unauthorized access: Please sign in." };
     }
-    if (targetIdentifier.trim().toLowerCase() !== session.identifier.trim().toLowerCase()) {
+    if (session.role !== accountType || typeof targetIdentifier !== "string" || targetIdentifier.trim().toLowerCase() !== session.identifier.trim().toLowerCase()) {
         return { authorized: false, status: 403, error: "Forbidden: Access denied." };
     }
     return { authorized: true, status: 200, error: "" };
@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({ error: "User identifier is required." }, { status: 400 });
         }
 
-        const access = await verifyUserAccess(req, identifier);
+        const access = await verifyUserAccess(req, identifier, accountType);
         if (!access.authorized) {
             return NextResponse.json({ error: access.error }, { status: access.status });
         }
@@ -205,7 +205,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "User identifier is required." }, { status: 400 });
         }
 
-        const access = await verifyUserAccess(req, identifier);
+        const access = await verifyUserAccess(req, identifier, accountType);
         if (!access.authorized) {
             return NextResponse.json({ error: access.error }, { status: access.status });
         }
@@ -224,24 +224,7 @@ export async function POST(req: NextRequest) {
         }
 
         if (displayName !== undefined) account.displayName = displayName;
-        if (subscriptionPlan !== undefined) {
-            account.subscriptionPlan = subscriptionPlan;
-            if (subscriptionPlan === "Free Tier") {
-                account.subscriptionStartedAt = null;
-                account.subscriptionExpiresAt = null;
-                account.billingCycle = null;
-            } else {
-                const now = new Date();
-                account.subscriptionStartedAt = now;
-                const expiresAt = new Date(now);
-                if (account.billingCycle === "yearly") {
-                    expiresAt.setFullYear(expiresAt.getFullYear() + 1);
-                } else {
-                    expiresAt.setDate(expiresAt.getDate() + 30);
-                }
-                account.subscriptionExpiresAt = expiresAt;
-            }
-        } else if (accountType === "user") {
+        if (accountType === "user") {
             const { checkAndDegradeSubscription } = await import("@/utils/subscription");
             await checkAndDegradeSubscription(account);
         }
@@ -374,7 +357,7 @@ export async function DELETE(req: NextRequest) {
         let identifier = searchParams.get("identifier") || "";
         let accountType = searchParams.get("accountType") || "user";
         let mode = searchParams.get("mode") || "account";
-        let password = searchParams.get("password") || "";
+        let password = "";
 
         try {
             const body = await req.json();
@@ -390,7 +373,7 @@ export async function DELETE(req: NextRequest) {
             return NextResponse.json({ error: "User identifier is required." }, { status: 400 });
         }
 
-        const access = await verifyUserAccess(req, identifier);
+        const access = await verifyUserAccess(req, identifier, accountType);
         if (!access.authorized) {
             return NextResponse.json({ error: access.error }, { status: access.status });
         }

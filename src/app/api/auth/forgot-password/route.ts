@@ -29,6 +29,9 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Please enter your email or phone number." }, { status: 400 });
         }
 
+        if (typeof identifier !== "string" || !["user","admin","employee"].includes(accountType)) {
+            return NextResponse.json({error:"Invalid account."},{status:400});
+        }
         const rl = rateLimit(`forgot:${identifier.toLowerCase()}`, { limit: 5, windowMs: 15 * 60 * 1000 });
         if (!rl.allowed) {
             return NextResponse.json(
@@ -44,6 +47,7 @@ export async function POST(req: NextRequest) {
             type?: string;
             identifier: string;
             displayName: string;
+            otpPurpose?: string;
             otpCode?: string;
             otpExpires?: Date;
             save: () => Promise<unknown>;
@@ -51,6 +55,7 @@ export async function POST(req: NextRequest) {
 
         if (account && account.isVerified) {
             const generatedOtp = generateOtp();
+            account.otpPurpose = "forgot_password";
             account.otpCode = await hashOtp(generatedOtp);
             account.otpExpires = otpExpiry();
             await account.save();

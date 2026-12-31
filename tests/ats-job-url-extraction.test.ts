@@ -2,8 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { isSafeUrl } from "../src/utils/ssrf";
 import { formatAndAlignJobDescription, htmlToCleanText } from "../src/utils/formatJobDescription";
 
+// Exercise DNS decisions without relying on outbound DNS in the test environment.
+vi.mock("dns",()=>({default:{lookup:(name:string,done:(err:Error|null,result?:{address:string})=>void)=>{
+    if (name==="example.com") return done(null,{address:"93.184.216.34"});
+    if (name==="private.example.com") return done(null,{address:"10.0.0.2"});
+    return done(new Error("DNS unavailable"));
+}}}));
+
 describe("ATS Job URL Extraction & Validation", () => {
     it("identifies unsafe / private URLs to prevent SSRF", async () => {
+        expect(await isSafeUrl("https://private.example.com/jobs")).toBe(false);
+        expect(await isSafeUrl("https://unavailable.example.com/jobs")).toBe(false);
         expect(await isSafeUrl("http://localhost:3000/job")).toBe(false);
         expect(await isSafeUrl("http://127.0.0.1:8080")).toBe(false);
         expect(await isSafeUrl("http://192.168.1.1/careers")).toBe(false);

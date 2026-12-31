@@ -52,6 +52,12 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
             roadmap.markModified("tasksChecked");
         }
 
+        if (Number.isSafeInteger(body.stageReady) && body.stageReady >= 0 && body.stageReady < (roadmap.roadmapData as any)?.timeline?.length) {
+            const key = "phaseProgress." + body.stageReady + ".studyPackGenerated";
+            const updated = await Roadmap.findOneAndUpdate({id,userIdentifier:session.identifier},
+                {$set:{[key]:true}}, {returnDocument:"after"});
+            return NextResponse.json({phaseProgress:updated?.phaseProgress}, {status:updated?200:404});
+        }
         if (phaseProgress !== undefined) {
             roadmap.phaseProgress = phaseProgress;
             roadmap.markModified("phaseProgress");

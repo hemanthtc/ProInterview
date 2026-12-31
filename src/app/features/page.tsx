@@ -7,6 +7,8 @@ import { useRouter } from "next/navigation";
 import { buildPrepSnapshot } from "../../utils/labProgress";
 import { motion, AnimatePresence } from "framer-motion";
 import { marked } from "marked";
+import { stageDocuments } from "@/utils/roadmapDocuments";
+import AssessmentTargets, { ready, type Targets } from "@/components/AssessmentTargets";
 import CompanySelect from "../../components/CompanySelect";
 import RoleSelect from "../../components/RoleSelect";
 import NegotiatePanel from "../../components/NegotiatePanel";
@@ -326,22 +328,28 @@ function FeaturesContent() {
     // Progress / History states
     const [isGeneratingMockTest, setIsGeneratingMockTest] = useState<boolean>(false);
 
+    const [targets, setTargets] = useState<Targets>({roles: [], companies: []});
+    const [mockNotice, setMockNotice] = useState("");
     const handleStartMockTest = async () => {
+        if (!ready(targets) || isGeneratingMockTest) return;
+        setMockNotice("");
         setIsGeneratingMockTest(true);
         try {
-            const userRole = getStorageItem("preferredRoles") || "";
+            
             const res = await fetch("/api/generate-mock-test", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ aptitudePath, role: userRole || undefined })
+                body: JSON.stringify({ aptitudePath, ...targets })
             });
             if (!res.ok) {
-                throw new Error("Failed to generate test");
+                throw new Error(res.status === 401 ? "Please sign in." : res.status === 429 ? "Test limit reached. Try later." : "Failed to prepare test. Please retry.");
             }
             const data = await res.json();
 
             const selectedMCQs = data.mcqs || [];
             const selectedCoding = data.coding || [];
+            if (selectedMCQs.length !== 25 || selectedCoding.length !== 3) throw new Error("Incomplete test. Please retry.");
+            if (data.fallback) setMockNotice("Curated set • AI personalization unavailable");
 
             setMockTestMCQsList(selectedMCQs);
             setMockTestCodingList(selectedCoding);
@@ -368,47 +376,7 @@ function FeaturesContent() {
             setMockProctorWarningActive(false);
             setMockAutoSubmittedReason(null);
         } catch (err) {
-            console.error("Failed to generate mock test via Gemini:", err);
-            setIsMockTestMode(true);
-            setMockTestMCQAnswers({});
-            setMockTestMCQReview({});
-
-            const shuffleArray = <T,>(arr: T[]): T[] => {
-                const temp = [...arr];
-                for (let i = temp.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [temp[i], temp[j]] = [temp[j], temp[i]];
-                }
-                return temp;
-            };
-
-            const rawMCQs = aptitudePath === "onCampus" ? onCampusMCQs : offCampusMCQs;
-            const rawCoding = aptitudePath === "onCampus" ? onCampusCodingQuestions : offCampusCodingQuestions;
-
-            const selectedMCQs = shuffleArray(rawMCQs).slice(0, 25);
-            const selectedCoding = shuffleArray(rawCoding).slice(0, 3);
-
-            setMockTestMCQsList(selectedMCQs);
-            setMockTestCodingList(selectedCoding);
-
-            const initialCodes: Record<number, string> = {};
-            const initialLanguages: Record<number, string> = {};
-            selectedCoding.forEach((q: CodingQuestion) => {
-                initialCodes[q.id] = q.starterTemplates.javascript || "";
-                initialLanguages[q.id] = "javascript";
-            });
-            setMockTestCodingCodes(initialCodes);
-            setMockTestCodingLanguages(initialLanguages);
-            setMockTestCodingOutputs({});
-            setMockTestCodingLoading({});
-
-            setCurrentMockQuestionTab("mcq");
-            setCurrentMockQuestionIndex(0);
-            setMockTimeRemaining(3600);
-            setMockTestCompleted(false);
-            setMockProctorWarnings(0);
-            setMockProctorWarningActive(false);
-            setMockAutoSubmittedReason(null);
+            setMockNotice(err instanceof Error ? err.message : "Unable to start test.");
         } finally {
             setIsGeneratingMockTest(false);
         }
@@ -431,6 +399,7 @@ function FeaturesContent() {
         setQuizSelectedAnswersList([]);
 
         try {
+            
             const userRole = getStorageItem("preferredRoles") || "";
             const res = await fetch("/api/aptitude-quiz", {
                 method: "POST",
@@ -848,7 +817,7 @@ function FeaturesContent() {
         const loggedIn = initialUserVal === "true" || (initialHasToken && initialUserVal !== "guest");
         const guest = !loggedIn && initialUserVal === "guest";
         if (!loggedIn && !guest) {
-            router.push("/login?redirect=/features");
+            router.push("/login?redirect=" + encodeURIComponent(window.location.pathname + window.location.search));
             return;
         }
 
@@ -2298,6 +2267,7 @@ function FeaturesContent() {
                 ]
             };
 
+            alert("AI unavailable. This is a general example roadmap.");
             setRoadmapResult(mockData);
             setExpandedPhases({ 0: true });
             const initialProgress = { "0": { unlocked: true, passed: false, score: 0, studyPackGenerated: false } };
@@ -2364,6 +2334,7 @@ function FeaturesContent() {
             });
             const data = await res.json();
             if (res.ok) {
+                if(data.fallback) alert("This is a general example roadmap.");
                 setRoadmapResult(data);
                 setExpandedPhases({ 0: true });
 
@@ -2471,40 +2442,6 @@ function FeaturesContent() {
         setExpandedPhases({ 0: true });
     };
 
-    const getOrCreateSyntheticFolder = async (name: string, parentId: string | null = null): Promise<string> => {
-        try {
-            const listRes = await fetch("/api/synthetic/folders");
-            if (listRes.ok) {
-                const folders = await listRes.json();
-                const existing = Array.isArray(folders) && folders.find(
-                    (f: any) => f.name.toLowerCase() === name.toLowerCase() && (f.parentId === parentId || (!f.parentId && !parentId))
-                );
-                if (existing) return existing.id || existing._id;
-            }
-        } catch { /* proceed to create */ }
-
-        const createRes = await fetch("/api/synthetic/folders", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                name,
-                type: "document",
-                parentId
-            })
-        });
-        const data = await createRes.json();
-        if (createRes.ok) return data.id || data._id;
-
-        // If conflict (409), re-fetch and find folder
-        if (createRes.status === 409) {
-            const listRes = await fetch("/api/synthetic/folders");
-            const folders = await listRes.json();
-            const existing = Array.isArray(folders) && folders.find((f: any) => f.name.toLowerCase() === name.toLowerCase());
-            if (existing) return existing.id || existing._id;
-        }
-        throw new Error(data.error || `Failed to create folder "${name}"`);
-    };
-
     const handleGeneratePhaseStudyMaterials = async (phaseIdx: number) => {
         if (!roadmapResult || !roadmapResult.timeline || !roadmapResult.timeline[phaseIdx]) return;
         const phase = roadmapResult.timeline[phaseIdx];
@@ -2525,16 +2462,12 @@ function FeaturesContent() {
         });
 
         try {
-            // Master Parent Folder: e.g. "Google - Frontend Engineer Prep Pack"
-            const masterFolderName = `${roadmapCompany || "Target"} - ${roadmapCourse || "Role"} Prep Pack`;
-            const masterFolderId = await getOrCreateSyntheticFolder(masterFolderName, null);
-
-            // Phase Subfolder: e.g. "Phase 1: Core Fundamentals"
-            const phaseSubfolderName = phase.phase || `Phase ${phaseIdx + 1}: Core Prep`;
-            const phaseSubfolderId = await getOrCreateSyntheticFolder(phaseSubfolderName, masterFolderId);
-
+            if (!activeRoadmapId) throw new Error("Save the roadmap first.");
+            const phaseSubfolderName = String(phase.phase || ("Stage " + (phaseIdx + 1)));
+            const documents = await stageDocuments(activeRoadmapId, String(roadmapResult.title || roadmapCourse || "Roadmap"), phaseIdx, phaseSubfolderName);
             for (let i = 0; i < topics.length; i++) {
-                const topic = topics[i];
+                const topic = topics[i].trim();
+                if(documents.contains(topic)) continue;
                 setPhaseStudyProgress({
                     phaseIdx,
                     current: i + 1,
@@ -2566,45 +2499,14 @@ ${isTopicTech ? "3. 💻 Production Code Implementation & Idiomatic Patterns" : 
 
 Format cleanly with rich Markdown headings and bullet points. Write equations and math as plain text, never LaTeX ($...$, \\frac). Any text diagrams must use ASCII only (+ - | > v, max 80 cols). Single Date Rule: use the exact same date for the same event throughout. ${isTopicTech ? "Include clean code blocks." : "Prefer a table or list over a drawn diagram. Do NOT include programming code or software classes for non-technical subjects."}`;
 
-                let contentText = "";
-                try {
-                    const geminiRes = await fetch("/api/synthetic-data/gemini", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ prompt, jsonMode: false, temperature: 0.6 })
-                    });
-                    if (geminiRes.ok) {
-                        const geminiData = await geminiRes.json();
-                        contentText = geminiData.text || "";
-                    }
-                } catch (apiErr) {
-                    console.warn(`AI request failed for topic "${topic}", building synthesized guide.`);
-                }
-
-                if (!contentText.trim()) {
-                    contentText = isTopicTech
-                        ? `# ${topic} — Comprehensive Study Guide\n\n## 1. Overview\nThis guide covers fundamental principles, best practices, and interview-ready concepts for **${topic}** as part of ${phaseSubfolderName}.\n\n## 2. Key Architecture & Principles\n- Core mental models and execution mechanisms.\n- State flow and resource lifecycle management.\n- Scalability considerations and performance bottlenecks.\n\n## 3. Best Practice Implementation\n\`\`\`javascript\n// Production implementation pattern for ${topic}\nfunction initialize${topic.replace(/[^a-zA-Z0-9]/g, "")}() {\n    console.log("Initializing ${topic} workflow with error boundaries and optimizations.");\n}\n\`\`\`\n\n## 4. Top Interview Questions & Trade-offs\n1. **How does ${topic} compare with alternative approaches?**\n2. **What are the primary performance optimizations for ${topic}?**\n3. **How do you handle edge cases and debugging in high-concurrency environments?**\n\n## 5. Review Checklist\n- [ ] Mastered core definitions and data flow.\n- [ ] Able to explain trade-offs without notes.\n- [ ] Practiced writing clean code snippets.`
-                        : `# ${topic} — Comprehensive Study Guide\n\n## 1. Overview\nThis guide covers fundamental principles, key concepts, and interview-ready foundations for **${topic}** as part of ${phaseSubfolderName}.\n\n## 2. Key Frameworks & Principles\n- Core concepts and theoretical foundations.\n- Historical and practical contextual drivers.\n- Strategic considerations and structural analysis.\n\n## 3. Practical Applications & Working Procedures\n- Applied methodologies and standard domain procedures.\n- Core execution framework and implementation workflows.\n- Realistic operational scenarios and evaluation criteria.\n\n## 4. Top Interview Questions & Trade-offs\n1. **How does ${topic} compare with alternative frameworks or eras?**\n2. **What are the primary challenges and considerations when analyzing ${topic}?**\n3. **What critical trade-offs arise in real-world scenarios?**\n\n## 5. Review Checklist\n- [ ] Mastered core definitions and concepts.\n- [ ] Able to explain domain trade-offs with clarity.\n- [ ] Reviewed high-yield analysis models.`;
-                }
-
-                setPhaseStudyProgress({
-                    phaseIdx,
-                    current: i + 1,
-                    total: topics.length,
-                    topicName: topic,
-                    step: "saving"
+                const geminiRes = await fetch("/api/synthetic-data/gemini", {
+                    method: "POST", headers: {"Content-Type":"application/json"},
+                    body: JSON.stringify({prompt, jsonMode:false, temperature:0.6})
                 });
-
-                await fetch("/api/synthetic/files", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        name: `${topic} - Study Guide`,
-                        folderId: phaseSubfolderId,
-                        contentType: "document",
-                        textContent: contentText
-                    })
-                });
+                if (!geminiRes.ok) throw new Error(geminiRes.status===401 ? "Sign in again, then resume." : "Generation stopped at "+topic+". Retry to resume.");
+                const {text} = await geminiRes.json();
+                setPhaseStudyProgress({phaseIdx,current:i+1,total:topics.length,topicName:topic,step:"saving"});
+                await documents.save(topic,text || "");
 
                 // Gentle pacing to avoid RPM limits
                 await new Promise(r => setTimeout(r, 1200));
@@ -2617,33 +2519,23 @@ Format cleanly with rich Markdown headings and bullet points. Write equations an
                     studyPackGenerated: true
                 }
             };
-            setRoadmapPhaseProgress(nextProgress);
-
-            if (activeRoadmapId) {
-                const updatedList = savedRoadmaps.map(r => {
-                    if (r.id === activeRoadmapId) {
-                        return { ...r, phaseProgress: nextProgress };
-                    }
-                    return r;
-                });
-                setSavedRoadmaps(updatedList);
-                setStorageItem("savedRoadmapsDatabase", JSON.stringify(updatedList));
-
-                const isLoggedIn = getStorageItem("userLoggedIn") === "true";
-                if (isLoggedIn) {
-                    void fetch(`/api/roadmaps/${activeRoadmapId}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ phaseProgress: nextProgress })
-                    });
-                }
-            }
-
-            setIsGeneratingPhaseStudy(prev => ({ ...prev, [phaseIdx]: false }));
+            await documents.verify(topics);
+            const sync = await fetch("/api/roadmaps/"+encodeURIComponent(activeRoadmapId), {
+                method:"PATCH",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({stageReady:phaseIdx})
+            });
+            if(!sync.ok) throw new Error("Documents saved. Retry to sync stage progress.");
+            const updated = (await sync.json()).phaseProgress || nextProgress;
+            setRoadmapPhaseProgress(updated);
+            const updatedList = savedRoadmaps.map(r=>r.id===activeRoadmapId ? {...r,phaseProgress:updated}:r);
+            setSavedRoadmaps(updatedList);
+            setStorageItem("savedRoadmapsDatabase", JSON.stringify(updatedList));
+            setIsGeneratingPhaseStudy(prev=>({...prev,[phaseIdx]:false}));
             setPhaseStudyProgress(null);
-
-            alert(`✅ ${phaseSubfolderName} Study Pack Complete!\nSaved ${topics.length} study guide files in "${masterFolderName} > ${phaseSubfolderName}". Access them anytime in Synthetic Studio / Document Manager.`);
-
+            if (confirm(documents.path+" — "+topics.length+" documents ready. Open Synthetic Data Generator?")) {
+                setActiveModal("synthetic_data");
+                setActiveTool("synthetic_data");
+            }
         } catch (err: any) {
             console.error(err);
             alert(`Failed to generate study materials: ${err.message || err}`);
@@ -3650,7 +3542,7 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
                     <div className="space-y-1">
                         <h3 className="text-lg font-bold text-white">
-                            Off-Campus Placement Simulator
+                            {aptitudePath === "onCampus" ? "On-Campus" : "Off-Campus"} Placement Simulator — {targets.roles.join(", ")} · {targets.companies.join(", ")}{mockNotice && <small className="block">{mockNotice}</small>}
                         </h3>
                         <p className="text-[10px] text-white/40 uppercase font-bold tracking-wider">Proctored Mock Placement Test</p>
                     </div>
@@ -7048,11 +6940,11 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                                                                                                     ) : (
                                                                                                         <button
                                                                                                             type="button"
-                                                                                                            onClick={() => handleGeneratePhaseStudyMaterials(phaseIdx)}
+                                                                                                            disabled={!!phaseStudyProgress} onClick={() => handleGeneratePhaseStudyMaterials(phaseIdx)}
                                                                                                             className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition-all cursor-pointer shadow-[0_0_15px_rgba(99,102,241,0.1)]"
                                                                                                         >
                                                                                                             <BookOpen className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                                                                                                            <span>{isStudyPackReady ? `Regenerate Phase ${phaseIdx + 1} Study Pack` : `Generate Phase ${phaseIdx + 1} Study Pack`}</span>
+                                                                                                            <span>{isStudyPackReady ? `Check / open Stage ${phaseIdx + 1} dataset` : `Generate Stage ${phaseIdx + 1} dataset`}</span>
                                                                                                         </button>
                                                                                                     )}
 
@@ -7498,7 +7390,11 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                                                 <div className="space-y-8 animate-in fade-in duration-300">
                                                     {/* On-Campus Mock Assessment Banner */}
                                                     {aptitudePath === "onCampus" && (
-                                                        <div className="mock-assessment-card relative overflow-hidden rounded-2xl bg-gradient-to-r from-pink-500/15 via-[#1a1215] to-indigo-500/5 border border-pink-500/20 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-[0_0_40px_rgba(236,72,153,0.05)]">
+                                                        <div className="mock-assessment-card relative z-30 rounded-2xl bg-gradient-to-r from-pink-500/15 via-[#1a1215] to-indigo-500/5 border border-pink-500/20 p-6 flex flex-col  justify-between gap-6 shadow-[0_0_40px_rgba(236,72,153,0.05)]">
+                            <fieldset disabled={isGeneratingMockTest}>
+                                <AssessmentTargets value={targets} onChange={setTargets} theme={theme}/>
+                                {mockNotice && <p role="status">{mockNotice}</p>}
+                            </fieldset>
                                                             <div className="space-y-2 text-left z-10">
                                                                 <div className="flex items-center gap-2">
                                                                     <span className="px-2.5 py-1 rounded bg-pink-500/10 border border-pink-500/20 text-pink-400 text-[9px] font-black uppercase tracking-wider">PLACEMENT READY</span>
@@ -7511,7 +7407,7 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                                                             </div>
                                                             <button
                                                                 type="button"
-                                                                disabled={isGeneratingMockTest}
+                                                                disabled={isGeneratingMockTest || !ready(targets)}
                                                                 onClick={handleStartMockTest}
                                                                 className={`px-5 py-3 bg-pink-655 hover:bg-pink-500 border border-pink-500/20 text-white font-extrabold text-xs rounded-xl tracking-wider uppercase transition-all duration-200 cursor-pointer shadow-[0_0_15px_rgba(236,72,153,0.2)] whitespace-nowrap shrink-0 z-10 ${isGeneratingMockTest ? "opacity-50 cursor-not-allowed" : ""
                                                                     }`}
@@ -7530,7 +7426,11 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
 
                                                     {/* Off-Campus Mock Assessment Banner */}
                                                     {aptitudePath === "offCampus" && (
-                                                        <div className="mock-assessment-card relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-500/15 via-[#11121a] to-pink-500/5 border border-indigo-500/20 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-[0_0_40px_rgba(99,102,241,0.05)]">
+                                                        <div className="mock-assessment-card relative z-30 rounded-2xl bg-gradient-to-r from-indigo-500/15 via-[#11121a] to-pink-500/5 border border-indigo-500/20 p-6 flex flex-col  justify-between gap-6 shadow-[0_0_40px_rgba(99,102,241,0.05)]">
+                            <fieldset disabled={isGeneratingMockTest}>
+                                <AssessmentTargets value={targets} onChange={setTargets} theme={theme}/>
+                                {mockNotice && <p role="status">{mockNotice}</p>}
+                            </fieldset>
                                                             <div className="space-y-2 text-left z-10">
                                                                 <div className="flex items-center gap-2">
                                                                     <span className="px-2.5 py-1 rounded bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-[9px] font-black uppercase tracking-wider">OFF-CAMPUS CHALLENGE</span>
@@ -7543,7 +7443,7 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                                                             </div>
                                                             <button
                                                                 type="button"
-                                                                disabled={isGeneratingMockTest}
+                                                                disabled={isGeneratingMockTest || !ready(targets)}
                                                                 onClick={handleStartMockTest}
                                                                 className={`px-5 py-3 bg-indigo-600 hover:bg-indigo-500 border border-indigo-500/20 text-white font-extrabold text-xs rounded-xl tracking-wider uppercase transition-all duration-200 cursor-pointer shadow-[0_0_15px_rgba(99,102,241,0.2)] whitespace-nowrap shrink-0 z-10 ${isGeneratingMockTest ? "opacity-50 cursor-not-allowed" : ""
                                                                     }`}

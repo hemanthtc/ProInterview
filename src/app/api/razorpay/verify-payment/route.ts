@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/utils/db";
 import User from "@/models/User";
+import Razorpay from "razorpay";
 import crypto from "crypto";
 import { getVerifiedSession } from "@/utils/auth";
 
 export async function POST(req: NextRequest) {
     try {
         const session = await getVerifiedSession(req);
-        if (!session) {
+        if (!session || session.role !== "user") {
             return NextResponse.json({ error: "Unauthorized access: Please sign in." }, { status: 401 });
         }
 
@@ -22,13 +23,14 @@ export async function POST(req: NextRequest) {
             userIdentifier,
         } = await req.json();
 
-        const targetIdentifier = session.identifier || userIdentifier;
+        const targetIdentifier = session.identifier;
 
         if (
-            !razorpay_payment_id ||
-            !razorpay_order_id ||
+            !/^pay_[a-zA-Z0-9]+$/.test(razorpay_payment_id) ||
+            !/^order_[a-zA-Z0-9]+$/.test(razorpay_order_id) ||
             !razorpay_signature ||
-            !planName ||
+            !["Pro Plan","Elite Plan","Enterprise Plan"].includes(planName) ||
+            !["monthly","yearly"].includes(billingCycle) ||
             !targetIdentifier
         ) {
             return NextResponse.json(
@@ -39,7 +41,8 @@ export async function POST(req: NextRequest) {
 
         const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
-        if (!keySecret) {
+        const keyId = process.env.RAZORPAY_KEY_ID;
+        if (!keySecret || !keyId) {
             console.error("Razorpay Environment variable RAZORPAY_KEY_SECRET is missing.");
             return NextResponse.json(
                 { error: "Razorpay credentials are not configured on the server." },
@@ -65,7 +68,20 @@ export async function POST(req: NextRequest) {
         const finalCycle: "monthly" | "yearly" | null =
             billingCycle === "yearly" ? "yearly" : billingCycle === "monthly" ? "monthly" : null;
 
-        const now = new Date();
+        const provider = new Razorpay({key_id:keyId,key_secret:keySecret});
+        const [order,payment,account] = await Promise.all([
+            provider.orders.fetch(razorpay_order_id), provider.payments.fetch(razorpay_payment_id),
+            User.findOne({identifier:targetIdentifier})
+        ]);
+        const notes = order.notes as Record<string,unknown> | undefined;
+        if (!account || !notes || notes.accountId !== String(account._id) || notes.userIdentifier !== targetIdentifier ||
+            notes.planName !== finalPlanName || notes.billingCycle !== finalCycle ||
+            payment.order_id !== order.id || order.status !== "paid" || payment.status !== "captured" ||
+            payment.currency !== "INR" || order.currency !== "INR" || Number(payment.amount)!==Number(order.amount) ||
+            Number(payment.amount_refunded)>0) {
+            return NextResponse.json({error:"Payment does not match this account and plan."},{status:409});
+        }
+        const now = new Date(Number(payment.created_at)*1000);
         let expiresAt: Date | null = null;
         if (finalPlanName !== "Free Tier") {
             expiresAt = new Date(now);
@@ -77,18 +93,19 @@ export async function POST(req: NextRequest) {
         }
 
         const user = await User.findOneAndUpdate(
-            { identifier: userIdentifier },
-            { 
+            { _id: account._id, paidOrders: {$ne:order.id},
+              $or:[{subscriptionStartedAt:null},{subscriptionStartedAt:{$lte:now}}] },
+            { $addToSet:{paidOrders:order.id}, $set:{
                 subscriptionPlan: finalPlanName, 
                 billingCycle: finalCycle,
                 subscriptionStartedAt: finalPlanName === "Free Tier" ? null : now,
-                subscriptionExpiresAt: expiresAt
+                subscriptionExpiresAt: expiresAt }
             },
             { returnDocument: 'after' }
         );
 
         if (!user) {
-            return NextResponse.json({ error: "User not found. Plan could not be updated." }, { status: 404 });
+            return NextResponse.json({ error: "Order already processed or superseded." }, { status: 409 });
         }
 
         return NextResponse.json({
@@ -102,7 +119,7 @@ export async function POST(req: NextRequest) {
     } catch (error: any) {
         console.error("Razorpay verification error:", error);
         return NextResponse.json(
-            { error: error.message || "Payment verification failed." },
+            { error: "Payment verification failed." },
             { status: 500 }
         );
     }

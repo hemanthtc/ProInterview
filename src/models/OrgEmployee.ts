@@ -14,6 +14,8 @@ export interface IOrgEmployee extends Document {
     lastActive: Date;
     createdAt: Date;
     updatedAt: Date;
+    otpPurpose?: string;
+    sessions?: string[];
     otpCode?: string;
     otpExpires?: Date;
 }
@@ -31,6 +33,8 @@ const OrgEmployeeSchema: Schema<IOrgEmployee> = new Schema(
         isVerified: { type: Boolean, default: false },
         isOnline: { type: Boolean, default: false },
         lastActive: { type: Date, default: Date.now },
+        otpPurpose: String,
+        sessions: { type: [String], select: false },
         otpCode: { type: String },
         otpExpires: { type: Date },
     },

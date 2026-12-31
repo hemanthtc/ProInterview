@@ -28,7 +28,7 @@ export async function hydrateSessionFromServer(): Promise<boolean> {
                 setStorageItem("userIdentifier", u.identifier || "");
                 setStorageItem("userRole", u.orgRole || (u.isOrganization ? "admin" : "user"));
                 setStorageItem("userType", u.isOrganization ? "organization" : "user");
-                if (data.token) {
+                if (typeof data.token === "string" && /^[a-f0-9]{64}$/.test(data.token)) {
                     setStorageItem("sessionToken", data.token);
                 }
                 if (u.subscriptionPlan) {
@@ -90,7 +90,7 @@ export async function logoutUser(redirectTo: string = "/", isGlobal: boolean = t
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                ...(token ? { "Authorization": `Bearer ${token}` } : {})
+                ...(/^[a-f0-9]{64}$/.test(token) ? { "x-tab-selector": token } : {})
             },
             body: JSON.stringify({ identifier, accountType: role, tabOnly: !isGlobal, global: isGlobal }),
             signal: AbortSignal.timeout(3000)
@@ -109,7 +109,7 @@ export async function logoutUser(redirectTo: string = "/", isGlobal: boolean = t
 }
 
 /**
- * Automatically attaches Authorization headers and cookies to all /api/ requests.
+ * Select the active tab only for same-origin API calls. The selector alone cannot sign in.
  * Uses the session credential established specifically in this tab's sessionStorage.
  */
 export function installGlobalAuthFetchInterceptor(): void {
@@ -128,12 +128,8 @@ export function installGlobalAuthFetchInterceptor(): void {
             urlStr = (input as any).url;
         }
 
-        const isInternalApi =
-            urlStr.startsWith("/api/") ||
-            (urlStr.includes("/api/") &&
-                (urlStr.startsWith(window.location.origin) ||
-                    urlStr.startsWith("http://localhost") ||
-                    urlStr.startsWith("http://127.0.0.1")));
+        const target = new URL(urlStr, window.location.href);
+        const isInternalApi = target.origin === window.location.origin && target.pathname.startsWith("/api/");
 
         if (isInternalApi) {
             let token: string | null = null;
@@ -146,15 +142,8 @@ export function installGlobalAuthFetchInterceptor(): void {
                 ...init,
             };
 
-            const headers = new Headers(init?.headers || {});
-            if (token) {
-                if (!headers.has("authorization") && !headers.has("Authorization")) {
-                    headers.set("Authorization", `Bearer ${token}`);
-                }
-                if (!headers.has("x-session-token")) {
-                    headers.set("x-session-token", token);
-                }
-            }
+            const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : {}));
+            if (token && /^[a-f0-9]{64}$/.test(token)) headers.set("x-tab-selector",token);
             modifiedInit.headers = headers;
 
             return originalFetch(input, modifiedInit);
@@ -173,6 +162,12 @@ export function syncClientAuthState(): void {
 
     try {
         const tabStorage = typeof sessionStorage !== "undefined" ? sessionStorage : null;
+        for (const store of [tabStorage,localStorage]) {
+            const old = store?.getItem("sessionToken");
+            if (old && !/^[a-f0-9]{64}$/.test(old)) {
+                for (const key of TAB_AUTH_KEYS) store?.removeItem(key);
+            }
+        }
         let token = tabStorage?.getItem("sessionToken");
         let isLogged = tabStorage?.getItem("userLoggedIn") === "true" || !!token;
 

@@ -41,10 +41,8 @@ export default function ReferralsPage() {
                 setUses(d.uses || 0);
             })
             .catch(() => {
-                const local = localStorage.getItem("referralCode") || Math.random().toString(36).slice(2, 10);
-                localStorage.setItem("referralCode", local);
-                setCode(local);
-                setSharePath(`/login?ref=${local}`);
+                setCode("");
+                setSharePath("");
             });
 
         fetch("/api/usage")
@@ -118,10 +116,11 @@ export default function ReferralsPage() {
                         : "bg-white/5 border-white/10"
                 }`}>
                     <div className={`text-sm ${isLight ? "text-slate-500 font-medium" : "text-white/50"}`}>Your invite code</div>
-                    <div className="text-2xl sm:text-3xl font-mono tracking-widest font-bold text-orange-600 dark:text-orange-300">{code || "…"}</div>
+                    <div className="text-2xl sm:text-3xl font-mono tracking-widest font-bold text-orange-600 dark:text-orange-300">{code || <a href="/login?redirect=/referrals">Sign in or retry</a>}</div>
                     <div className={`text-xs sm:text-sm ${isLight ? "text-slate-500 font-medium" : "text-white/50"}`}>Uses: {uses}</div>
                     <button
                         type="button"
+                        disabled={!code || !sharePath}
                         onClick={() => void copy()}
                         className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition cursor-pointer ${
                             theme === "eyeprotect"

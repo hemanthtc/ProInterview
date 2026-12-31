@@ -12,6 +12,9 @@ export interface IUser extends Document {
     isVerified: boolean;
     createdAt: Date;
     updatedAt: Date;
+    otpPurpose?: string;
+    sessions?: string[];
+    paidOrders?: string[];
     otpCode?: string;
     otpExpires?: Date;
 }
@@ -27,6 +30,9 @@ const UserSchema: Schema<IUser> = new Schema(
         subscriptionStartedAt: { type: Date, default: null },
         subscriptionExpiresAt: { type: Date, default: null },
         isVerified: { type: Boolean, default: false },
+        otpPurpose: String,
+        paidOrders: {type:[String],select:false},
+        sessions: { type: [String], select: false },
         otpCode: { type: String },
         otpExpires: { type: Date },
     },

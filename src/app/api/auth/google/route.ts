@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import connectDB from "@/utils/db";
 import User from "@/models/User";
-import { setSessionCookie, createToken, shouldSetSecureCookie } from "@/utils/auth";
+import { setSessionCookie } from "@/utils/auth";
 import { rateLimit } from "@/utils/rateLimit";
 
 export async function POST(req: NextRequest) {
@@ -62,7 +62,9 @@ export async function POST(req: NextRequest) {
 
         // 3. Validate that the token was generated for our Client ID
         const configuredClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
-        if (configuredClientId && configuredClientId !== "YOUR_GOOGLE_CLIENT_ID" && configuredClientId !== "dummy-client-id") {
+        if (!configuredClientId || ["YOUR_GOOGLE_CLIENT_ID","dummy-client-id"].includes(configuredClientId)) {
+            return NextResponse.json({error:"Google login unavailable."},{status:503});
+        } else {
             const tokenAud = tokenInfo.aud?.trim();
             const tokenAzp = tokenInfo.azp?.trim();
             if (tokenAzp !== configuredClientId && tokenAud !== configuredClientId) {
@@ -82,7 +84,7 @@ export async function POST(req: NextRequest) {
         }
 
         const userInfo = await userInfoRes.json();
-        if (userInfo.email_verified === false) {
+        if (userInfo.email_verified !== true || !userInfo.email) {
             return NextResponse.json({ error: "Google email address is not verified." }, { status: 403 });
         }
 
@@ -111,21 +113,9 @@ export async function POST(req: NextRequest) {
         const { checkAndDegradeSubscription } = await import("@/utils/subscription");
         await checkAndDegradeSubscription(user);
 
-        const durationSec = isPwa ? 365 * 24 * 60 * 60 : 7 * 24 * 60 * 60;
-        let token = "";
-
-        // Set secure HttpOnly session cookie
+        let token;
         try {
-            token = createToken({
-                identifier: user.identifier,
-                role: "user",
-                isOrganization: false
-            }, isPwa);
-            await setSessionCookie({
-                identifier: user.identifier,
-                role: "user",
-                isOrganization: false
-            }, isPwa, req);
+            token = await setSessionCookie({identifier:user.identifier,role:"user",isOrganization:false}, isPwa, req);
         } catch (cookieErr) {
             console.error("Failed to set session cookie for Google login:", cookieErr);
             return NextResponse.json(
@@ -134,9 +124,6 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const isSecure = shouldSetSecureCookie(req);
-
-        // Return user credentials to the client and set userLoggedIn cookie on response
         const response = NextResponse.json({
             success: true,
             token,
@@ -147,25 +134,6 @@ export async function POST(req: NextRequest) {
             billingCycle: user.billingCycle,
             subscriptionStartedAt: user.subscriptionStartedAt,
             subscriptionExpiresAt: user.subscriptionExpiresAt,
-        });
-
-        // Set HttpOnly session cookie directly on response for rock-solid sync
-        if (token) {
-            response.cookies.set("session", token, {
-                httpOnly: true,
-                secure: isSecure,
-                sameSite: "lax",
-                path: "/",
-                maxAge: durationSec
-            });
-        }
-
-        // Set readable userLoggedIn cookie on the HTTP response for cross-browser synchronization
-        response.cookies.set("userLoggedIn", "true", {
-            path: "/",
-            maxAge: durationSec,
-            sameSite: "lax",
-            secure: isSecure
         });
 
         return response;

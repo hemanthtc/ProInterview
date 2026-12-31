@@ -664,7 +664,7 @@ export default function InterviewRoom() {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    ...(sessionToken ? { "Authorization": `Bearer ${sessionToken}` } : {})
+                    ...(sessionToken && /^[a-f0-9]{64}$/.test(sessionToken) ? { "x-tab-selector": sessionToken } : {})
                 },
                 body: JSON.stringify({
                     resume,

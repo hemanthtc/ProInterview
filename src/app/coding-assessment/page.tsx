@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import AssessmentTargets,{ready,type Targets} from "@/components/AssessmentTargets";
 import Link from "next/link";
 import { AlertTriangle, Camera, Clock, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
 import LabAuthBanner from "@/components/labs/LabAuthBanner";
@@ -76,24 +77,23 @@ export default function CodingAssessmentPage() {
         requestFullscreen,
     } = useAssessmentProctor(phase === "live", onProctorTerminate);
     const active = problems[activeIndex] || null;
-    const code = active ? codeByProblem[active.id] || "" : "";
+    const code = active ? (codeByProblem[active.id+":"+language] ?? active.starterCode?.[language] ?? "") : "";
 
-    useEffect(() => {
-        fetch("/api/coding-problems?mode=assessment&count=3")
-            .then((r) => r.json())
-            .then((d) => {
-                const list = (d.problems || []).filter(Boolean) as Problem[];
-                setProblems(list);
-                setDurationSec(Number(d.durationSec) || 3600);
-                setRemaining(Number(d.durationSec) || 3600);
-                const initial: Record<string, string> = {};
-                for (const p of list) {
-                    initial[p.id] = p.starterCode?.javascript || "";
-                }
-                setCodeByProblem(initial);
-            })
-            .catch(() => setLoadError("Could not load a random assessment set."));
-    }, []);
+    const [targets,setTargets]=useState<Targets>({roles:[],companies:[]});
+    const [level,setLevel]=useState("mixed");
+    async function prepare(){
+        if(!ready(targets)||loading) return;
+        setLoading(true);
+        setLoadError("");
+        try{
+            const res=await fetch("/api/assessment",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...targets,level})});
+            const data=await res.json();
+            if(!res.ok||data.problems?.length!==3) throw new Error(data.error||"Unable to prepare assessment.");
+            setProblems(data.problems);
+            setCodeByProblem({});
+        }catch(err){setLoadError(err instanceof Error ? err.message : "Try again.");}
+        finally{setLoading(false);}
+    }
 
     useEffect(() => {
         if (phase !== "live") return;
@@ -119,7 +119,7 @@ export default function CodingAssessmentPage() {
 
     const setCode = (value: string) => {
         if (!active) return;
-        setCodeByProblem((prev) => ({ ...prev, [active.id]: value }));
+        setCodeByProblem((prev) => ({ ...prev, [active.id+":"+language]: value }));
     };
 
     async function gradeCurrent() {
@@ -204,7 +204,7 @@ export default function CodingAssessmentPage() {
                     <p className="text-xs uppercase tracking-widest text-emerald-400 font-bold">Timed coding assessment</p>
                     <h1 className="mt-2 text-3xl font-bold">HackerRank-style coding round</h1>
                     <p className="mt-3 text-sm text-white/60 leading-relaxed">
-                        You will get a random mix of problems in the style of LeetCode, HackerRank, Codeforces, and CodeChef.
+                        One curated challenge and two newly generated problems, with private grading cases.
                         An AI proctor watches your webcam for face presence and expression. Tab switching and leaving this window count as violations.
                     </p>
                     <LabAuthBanner feature="sandboxed grading and AI face monitoring" />
@@ -217,16 +217,25 @@ export default function CodingAssessmentPage() {
                             Copy, paste, and right-click are blocked while the test is live.
                         </div>
                     </div>
+                    <fieldset className="mt-6" disabled={loading}>
+                        <AssessmentTargets theme="dark" value={targets} onChange={v=>{setTargets(v);setProblems([])}}/>
+                        Difficulty <select className="bg-slate-800 p-2" value={level} onChange={e=>{setLevel(e.target.value);setProblems([])}}>
+                            {["mixed","easy","medium","hard"].map(v=><option key={v}>{v}</option>)}
+                        </select>
+                        <select aria-label="Language" className="ml-3 bg-slate-800 p-2" value={language} onChange={e=>{setLanguage(e.target.value);setProblems([])}}>
+                            <option value="javascript">JavaScript</option><option value="python">Python</option>
+                        </select>
+                    </fieldset>
                     {loadError && <p className="mt-4 text-sm text-rose-300">{loadError}</p>}
                     {cameraError && <p className="mt-4 text-sm text-rose-300">{cameraError}</p>}
                     <button
                         type="button"
-                        disabled={problems.length === 0}
-                        onClick={() => void startAssessment()}
+                        disabled={!ready(targets)||loading}
+                        onClick={() => void (problems.length ? startAssessment() : prepare())}
                         className="mt-8 inline-flex items-center gap-2 rounded-lg bg-[#1ba94c] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#159143] disabled:opacity-50"
                     >
                         <Camera className="h-4 w-4" />
-                        Enable camera and start
+                        {loading?"Preparing…":problems.length?"Enable camera and start":"Prepare assessment"}
                     </button>
                     <div className="mt-4">
                         <Link href="/coding-lab" className="text-xs text-white/45 hover:text-white">
@@ -310,12 +319,6 @@ export default function CodingAssessmentPage() {
                             onChange={(e) => {
                                 const next = e.target.value;
                                 setLanguage(next);
-                                if (active) {
-                                    setCodeByProblem((prev) => ({
-                                        ...prev,
-                                        [active.id]: active.starterCode?.[next] || prev[active.id] || "",
-                                    }));
-                                }
                             }}
                             className="rounded-md border border-white/15 bg-[#0b141a] px-2 py-1 text-xs"
                         >

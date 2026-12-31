@@ -31,10 +31,13 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Missing required password reset fields." }, { status: 400 });
         }
 
-        if (newPassword.length < 8) {
+        if (typeof newPassword !== "string" || Buffer.byteLength(newPassword) > 72 || newPassword.length < 8) {
             return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
         }
 
+        if (typeof identifier !== "string" || !["user","admin","employee"].includes(accountType)) {
+            return NextResponse.json({error:"Invalid account."},{status:400});
+        }
         const rl = rateLimit(`reset:${identifier.toLowerCase()}`, { limit: 8, windowMs: 15 * 60 * 1000 });
         if (!rl.allowed) {
             return NextResponse.json(
@@ -46,6 +49,8 @@ export async function POST(req: NextRequest) {
         const Model = getModel(accountType);
         const lookupFilter = { $or: [{ identifier }, { identifier: identifier.toLowerCase() }] };
         const account = await Model.findOne(lookupFilter) as {
+            _id: mongoose.Types.ObjectId;
+            otpPurpose?: string;
             otpCode?: string;
             otpExpires?: Date;
             password?: string;
@@ -58,7 +63,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Check expiry FIRST (same fix as verify-otp)
-        if (!account.otpExpires || new Date() > account.otpExpires) {
+        if (typeof otp !== "string" || account.otpPurpose !== "forgot_password" || !account.otpExpires || new Date() > account.otpExpires) {
             return NextResponse.json({ error: "Verification code has expired. Please request a new one." }, { status: 400 });
         }
 
@@ -67,11 +72,11 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Invalid verification code for password reset." }, { status: 400 });
         }
 
-        account.password = await bcryptjs.hash(newPassword, 10);
-        account.otpCode = undefined;
-        account.otpExpires = undefined;
-        account.isVerified = true;
-        await account.save();
+        const result = await Model.collection.updateOne({
+            _id: account._id, otpCode: account.otpCode, otpPurpose: "forgot_password", otpExpires: { $gt: new Date() }
+        }, { $set: { password: await bcryptjs.hash(newPassword, 10), isVerified: true, sessions: [] },
+            $unset: { otpPurpose: "", otpCode: "", otpExpires: "" } });
+        if (!result.modifiedCount) return NextResponse.json({error:"Request a new code."},{status:400});
 
         return NextResponse.json({
             success: true,

@@ -38,7 +38,7 @@ const securityHeaders = [
             "connect-src 'self' blob: data: https://*.razorpay.com https://lumberjack.razorpay.com https://api.razorpay.com https://checkout.razorpay.com https://generativelanguage.googleapis.com https://api.sarvam.ai https://tavusapi.com https://*.daily.co wss://*.daily.co https://*.dailywebrtc.com wss://*.dailywebrtc.com https://*.dailywebrtc.net wss://*.dailywebrtc.net https://*.sentry.io https://api.adzuna.com https://api.happenstance.ai https://emkc.org https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net",
             "frame-src 'self' https://*.razorpay.com https://checkout.razorpay.com https://api.razorpay.com https://accounts.google.com https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net https://*.tavus.io",
             "media-src 'self' blob: https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net https://tavus.video https://*.tavus.video https://*.amazonaws.com",
-            "worker-src 'self' blob: https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net",
+            "worker-src 'self' blob: https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/ https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net",
             "object-src 'none'",
             "base-uri 'self'",
             "form-action 'self'",

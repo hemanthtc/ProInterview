@@ -142,10 +142,10 @@ Respond ONLY with a valid JSON block matching this structure. Do not write any m
         try {
             parsedData = parseJsonFromModel(textResponse);
         } catch {
-            console.error("Failed to parse JSON response from Gemini for Roadmap:", textResponse);
+            console.warn("Roadmap response did not match the expected format.");
             const fallbackTitle = course.trim() || (company.trim() ? `${company.trim()} Career Prep Roadmap` : "Software Engineer Career Roadmap");
             return NextResponse.json({
-                title: fallbackTitle,
+                fallback: true, title: fallbackTitle,
                 overview: `A progressive preparation path custom-tailored for ${fallbackTitle} (${location || "Remote"}).`,
                 timeline: [
                     {

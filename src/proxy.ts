@@ -20,6 +20,14 @@ const PUBLIC_PATHS = [
 export function proxy(req: NextRequest) {
     const { pathname } = req.nextUrl;
 
+    if (pathname.startsWith("/api/") && !["GET","HEAD","OPTIONS"].includes(req.method)) {
+        const origin = req.headers.get("origin");
+        if (req.headers.get("sec-fetch-site") === "cross-site" ||
+            (origin && URL.parse(origin)?.host !== req.headers.get("host"))) {
+            return NextResponse.json({error:"Cross-origin request denied."},{status:403});
+        }
+    }
+
     // Allow static files, Next.js assets, API routes, and public routes
     if (
         pathname.startsWith("/_next") ||
@@ -44,7 +52,7 @@ export function proxy(req: NextRequest) {
     // If attempting to access a protected feature route without a session, redirect to login
     if (!isAuthenticated) {
         const loginUrl = new URL("/login", req.url);
-        loginUrl.searchParams.set("redirect", pathname);
+        loginUrl.searchParams.set("redirect", pathname + req.nextUrl.search);
         return NextResponse.redirect(loginUrl);
     }
 
@@ -59,7 +67,7 @@ export function proxy(req: NextRequest) {
         ];
         if (blockedForGuest.some(path => pathname.startsWith(path))) {
             const loginUrl = new URL("/login", req.url);
-            loginUrl.searchParams.set("redirect", pathname);
+            loginUrl.searchParams.set("redirect", pathname + req.nextUrl.search);
             return NextResponse.redirect(loginUrl);
         }
     }

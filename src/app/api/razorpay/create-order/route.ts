@@ -7,16 +7,16 @@ import { getVerifiedSession } from "@/utils/auth";
 export async function POST(req: NextRequest) {
     try {
         const session = await getVerifiedSession(req);
-        if (!session) {
+        if (!session || session.role !== "user") {
             return NextResponse.json({ error: "Unauthorized access: Please sign in to purchase a plan." }, { status: 401 });
         }
 
         await connectDB();
 
-        const { planName, billingCycle, userIdentifier } = await req.json();
-        const targetIdentifier = session.identifier || userIdentifier;
+        const { planName, billingCycle } = await req.json();
+        const targetIdentifier = session.identifier;
 
-        if (!planName || !billingCycle || !targetIdentifier) {
+        if (!planName || !["monthly","yearly"].includes(billingCycle) || !targetIdentifier) {
             return NextResponse.json(
                 { error: "Plan name, billing cycle, and user identifier are required." },
                 { status: 400 }
@@ -51,14 +51,14 @@ export async function POST(req: NextRequest) {
 
         // Apply proration discount if upgrading from Pro to Elite
         let prorationDiscount = 0;
-        if ((planName === "Elite Plan" || planName === "Enterprise Plan") && user.subscriptionPlan === "Pro Plan") {
+        if ((planName === "Elite Plan" || planName === "Enterprise Plan") && user.subscriptionPlan === "Pro Plan" && user.subscriptionStartedAt && user.subscriptionExpiresAt && user.subscriptionExpiresAt > new Date()) {
             const now = new Date();
-            const lastUpdated = user.updatedAt || user.createdAt || now;
+            const lastUpdated = user.subscriptionStartedAt;
             const elapsedMs = now.getTime() - lastUpdated.getTime();
             const elapsedDays = Math.max(0, Math.floor(elapsedMs / (1000 * 60 * 60 * 24)));
             
-            const period = billingCycle === "yearly" ? 365 : 30;
-            const proPrice = billingCycle === "yearly" ? (999 * 12) : 1299;
+            const period = user.billingCycle === "yearly" ? 365 : 30;
+            const proPrice = user.billingCycle === "yearly" ? (999 * 12) : 1299;
             
             if (elapsedDays < period) {
                 const daysRemaining = period - elapsedDays;
@@ -94,7 +94,8 @@ export async function POST(req: NextRequest) {
             notes: {
                 planName: planName === "Enterprise Plan" ? "Elite Plan" : planName,
                 billingCycle,
-                userIdentifier,
+                userIdentifier: targetIdentifier,
+                accountId: String(user._id),
             },
         };
 

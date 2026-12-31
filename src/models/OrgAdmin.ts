@@ -12,6 +12,8 @@ export interface IOrgAdmin extends Document {
     lastActive: Date;
     createdAt: Date;
     updatedAt: Date;
+    otpPurpose?: string;
+    sessions?: string[];
     otpCode?: string;
     otpExpires?: Date;
 }
@@ -27,6 +29,8 @@ const OrgAdminSchema: Schema<IOrgAdmin> = new Schema(
         isVerified: { type: Boolean, default: false },
         isOnline: { type: Boolean, default: false },
         lastActive: { type: Date, default: Date.now },
+        otpPurpose: String,
+        sessions: { type: [String], select: false },
         otpCode: { type: String },
         otpExpires: { type: Date },
     },

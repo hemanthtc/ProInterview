@@ -35,6 +35,9 @@ export async function POST(req: NextRequest) {
 
         const generatedOtp = generateOtp();
         const hashedOtp = await hashOtp(generatedOtp);
+        if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) {
+            return NextResponse.json({error:"Use at least 8 characters and at most 72 bytes."},{status:400});
+        }
         const hashedPassword = await bcryptjs.hash(password, 10);
 
         const newAdmin = await OrgAdmin.create({
@@ -45,7 +48,8 @@ export async function POST(req: NextRequest) {
             type: "email",
             isVerified: false,
             subscriptionPlan: "Enterprise Tier",
-            otpCode: hashedOtp,
+            otpPurpose: "register",
+                otpCode: hashedOtp,
             otpExpires: otpExpiry(ADMIN_OTP_TTL_MS)
         });
 

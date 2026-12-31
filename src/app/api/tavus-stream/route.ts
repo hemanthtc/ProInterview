@@ -1,38 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getVerifiedSession } from "@/utils/auth";
 
-async function endActiveConversations(apiKey: string) {
-    try {
-        console.log("Cleaning up active Tavus conversations...");
-        const listRes = await fetch("https://tavusapi.com/v2/conversations", {
-            method: "GET",
-            headers: { "x-api-key": apiKey }
-        });
-        if (!listRes.ok) return;
-        const listData = await listRes.json();
-        const conversations = listData.data || listData.conversations || [];
-        for (const item of conversations) {
-            const id = item.conversation_id || item.id;
-            const status = item.status;
-            if (id && status !== "ended" && status !== "failed") {
-                console.log(`Ending active Tavus conversation ${id}...`);
-                await fetch(`https://tavusapi.com/v2/conversations/${id}/end`, {
-                    method: "POST",
-                    headers: { "x-api-key": apiKey }
-                }).catch(() => {});
-            }
-        }
-    } catch (e) {
-        console.warn("Failed to cleanup active Tavus conversations:", e);
-    }
-}
+import mongoose from "mongoose";
+import connectDB from "@/utils/db";
 
 async function endTavusConversation(apiKey: string, conversationId: string) {
     console.log(`Explicitly ending Tavus conversation ${conversationId}...`);
-    await fetch(`https://tavusapi.com/v2/conversations/${conversationId}/end`, {
+    const result = await fetch(`https://tavusapi.com/v2/conversations/${conversationId}/end`, {
         method: "POST",
         headers: { "x-api-key": apiKey }
-    }).catch(() => {});
+    });
+    if (!result.ok && result.status !== 404) throw new Error("Unable to end session");
 }
 
 export const ALLOWED_TAVUS_REPLICAS = [
@@ -49,7 +27,7 @@ export async function POST(req: NextRequest) {
         }
 
         const body = await req.json().catch(() => ({}));
-        const { action = "create", end_all = false } = body;
+        const { action = "create" } = body;
         // Accept both snake_case (canonical) and camelCase so a caller mismatch never wipes unrelated sessions
         const conversationId: string | undefined =
             typeof body.conversation_id === "string" && body.conversation_id.trim()
@@ -66,14 +44,17 @@ export async function POST(req: NextRequest) {
             );
         }
 
+        await connectDB();
+        const records = mongoose.connection.collection("avatar_owners");
+        const owner = session.role + ":" + session.identifier;
         if (action === "end") {
             if (conversationId) {
+                if (!/^[a-zA-Z0-9_-]+$/.test(conversationId) || !await records.findOne({owner,conversationId})) {
+                    return NextResponse.json({error:"Session not found."},{status:404});
+                }
                 await endTavusConversation(apiKey, conversationId);
+                await records.deleteOne({owner,conversationId});
                 return NextResponse.json({ success: true, ended: conversationId });
-            }
-            if (end_all === true) {
-                await endActiveConversations(apiKey);
-                return NextResponse.json({ success: true, ended: "all" });
             }
             return NextResponse.json(
                 { error: "conversation_id is required to end a specific Tavus session." },
@@ -147,29 +128,12 @@ export async function POST(req: NextRequest) {
                 body: JSON.stringify(payload)
             });
 
-            // Only clean up previous sessions and retry when Tavus specifically reports max concurrent conversations
             if (!res.ok) {
-                let errText = await res.text();
+                const errText = await res.text();
                 if (errText.toLowerCase().includes("maximum concurrent conversations")) {
-                    console.warn("Max concurrent conversations reached. Cleaning up previous sessions and retrying...");
-                    await endActiveConversations(apiKey);
-                    await new Promise(resolve => setTimeout(resolve, 800));
-
-                    res = await fetch("https://tavusapi.com/v2/conversations", {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "x-api-key": apiKey,
-                        },
-                        body: JSON.stringify(payload)
-                    });
-
-                    if (!res.ok) {
-                        errText = await res.text();
-                    }
+                    return NextResponse.json({error:"Avatar service busy. Retry later."},{status:429});
                 }
-                
-                if (!res.ok) {
+                {
                     if (res.status === 402 || errText.includes("out of conversational credits") || errText.includes("credits")) {
                         return NextResponse.json({
                             error: "Your Tavus account is out of conversational credits. Please top up your Tavus credits at tavus.io or use the built-in SVG avatar."
@@ -180,7 +144,14 @@ export async function POST(req: NextRequest) {
             }
 
             const data = await res.json();
-            console.log("Tavus Stream: Session created successfully with conversation ID:", data.conversation_id);
+            if (!data.conversation_id) throw new Error("Missing conversation ID");
+            try {
+                await records.createIndex({expiresAt:1},{expireAfterSeconds:0});
+                await records.insertOne({owner,conversationId:data.conversation_id,expiresAt:new Date(Date.now()+86400000)});
+            } catch (error) {
+                await endTavusConversation(apiKey,data.conversation_id);
+                throw error;
+            }
             return NextResponse.json({
                 conversation_url: data.conversation_url,
                 conversation_id: data.conversation_id
