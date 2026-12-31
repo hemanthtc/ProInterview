@@ -190,16 +190,46 @@ export async function POST(req: NextRequest) {
         }
 
         const description = buildPersonDescription({ hrName, company, role, location });
-        const created = await createHappenstanceResearch(description);
+        try {
+            const created = await createHappenstanceResearch(description);
 
-        return NextResponse.json({
-            status: "RUNNING",
-            happenstanceConfigured: true,
-            researchId: created.id,
-            happenstanceUrl: created.url,
-            query: description,
-            message: "Happenstance research started. Poll GET /api/research-hr until complete.",
-        });
+            return NextResponse.json({
+                status: "RUNNING",
+                happenstanceConfigured: true,
+                researchId: created.id,
+                happenstanceUrl: created.url,
+                query: description,
+                message: "Happenstance research started. Poll GET /api/research-hr until complete.",
+            });
+        } catch (err: any) {
+            const isAuthError =
+                err?.status === 401 ||
+                err?.status === 403 ||
+                /invalid\s+api\s+key|unauthorized/i.test(err?.message || "");
+            if (!isAuthError) {
+                throw err;
+            }
+            console.warn("Happenstance API key rejected; falling back to Gemini guidance:", err?.message);
+            const intel = await synthesizeInterviewIntel({
+                hrName,
+                company,
+                role,
+                skills,
+                emailSnippet,
+                profile: null,
+                source: "gemini_fallback",
+            });
+            return NextResponse.json({
+                status: "COMPLETED",
+                happenstanceConfigured: false,
+                researchId: null,
+                happenstanceUrl: null,
+                profile: null,
+                intel,
+                message:
+                    "Happenstance API key was rejected — generated interview style guidance from name/company context instead.",
+            });
+        }
     } catch (error: any) {
         console.error("research-hr POST error:", error);
         return NextResponse.json(

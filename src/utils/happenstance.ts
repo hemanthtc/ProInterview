@@ -44,7 +44,12 @@ export interface HappenstanceResearchResult {
 }
 
 function getApiKey(): string | null {
-    return process.env.HAPPENSTANCE_API_KEY?.replace(/"/g, "").trim() || null;
+    const raw = process.env.HAPPENSTANCE_API_KEY?.replace(/["']/g, "").trim();
+    if (!raw) return null;
+    if (/^(your[_\-\s]|replace[_\-\s]|changeme|placeholder|dummy|xxx)/i.test(raw)) {
+        return null;
+    }
+    return raw;
 }
 
 export function isHappenstanceConfigured(): boolean {
