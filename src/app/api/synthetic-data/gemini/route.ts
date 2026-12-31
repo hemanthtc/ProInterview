@@ -6,7 +6,7 @@ import {
   preferTextModels,
 } from "@/utils/gemini";
 import { getVerifiedSession } from "@/utils/auth";
-import { isGroundingTopic } from "@/utils/topicClassifier";
+import { isGroundingTopic, needsChapterSources } from "@/utils/topicClassifier";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
 export const dynamic = "force-dynamic";
@@ -89,7 +89,10 @@ export async function POST(req: NextRequest) {
     }
 
     // Grounding: Enabled for factual domains AND tech versions/releases/deprecations
-    const enableGrounding = isGroundingTopic(prompt);
+    const documentRequest = typeof body.topic === "string" && typeof body.section === "string";
+    const enableGrounding = documentRequest
+      ? body.stage !== "outline" && needsChapterSources(body.topic, body.section, body.search === true)
+      : isGroundingTopic(prompt);
 
     for (const key of candidateKeys) {
       if (Date.now() >= deadline - 3000) break;
@@ -170,7 +173,7 @@ export async function POST(req: NextRequest) {
                 toolErr?.errorDetails?.status === "INVALID_ARGUMENT" ||
                 errStr.includes("INVALID_ARGUMENT");
 
-              if (modelParams.tools && is400OrInvalidArgument) {
+              if (!documentRequest && modelParams.tools && is400OrInvalidArgument) {
                 console.warn(`[Synthetic Gemini Grounding] Search tool rejected with HTTP 400 / INVALID_ARGUMENT on ${modelName} (${toolErr?.message || toolErr}). Retrying fallback generation without tools.`);
                 delete modelParams.tools;
                 ungroundedFallback = true;
@@ -181,13 +184,17 @@ export async function POST(req: NextRequest) {
               }
             }
 
-            // Always log groundingMetadata.webSearchQueries on every call
-            const firstCandidate = result?.response?.candidates?.[0];
-            const webSearchQueries =
-              firstCandidate?.groundingMetadata?.webSearchQueries ||
-              result?.response?.groundingMetadata?.webSearchQueries ||
-              [];
-            console.log(`[Synthetic Gemini Grounding] webSearchQueries for model ${modelName}:`, webSearchQueries);
+            const candidate = result.response?.candidates?.[0];
+            if (documentRequest && candidate?.finishReason === "MAX_TOKENS") {
+              throw new Error("Incomplete section. Shorten the outline entry and retry.");
+            }
+            const metadata = candidate?.groundingMetadata ?? result.response?.groundingMetadata;
+            const sources = (metadata?.groundingChunks ?? [])
+              .map((chunk: {web?: {uri?: string}}) => chunk.web)
+              .filter((source?: {uri?: string}) => source?.uri?.startsWith("https://"));
+            if (documentRequest && enableGrounding && !sources.length) {
+              return NextResponse.json({error: "No web sources returned. Retry this section."}, {status: 424});
+            }
 
             const text = result?.response?.text();
 
@@ -196,9 +203,9 @@ export async function POST(req: NextRequest) {
               if (text.includes("%%%")) {
                 console.warn('[Synthetic Gemini Guard] Detected placeholder "%%%" in model output; flagged and preserved.');
               }
-              const isGrounded = enableGrounding && !ungroundedFallback;
+              const isGrounded = enableGrounding && !ungroundedFallback && sources.length > 0;
               return NextResponse.json(
-                { text, grounded: isGrounded },
+                { text, grounded: isGrounded, sources, searchRequired: enableGrounding },
                 {
                   headers: {
                     "X-Grounded": isGrounded ? "true" : "false",

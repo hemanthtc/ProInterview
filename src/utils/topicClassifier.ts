@@ -651,3 +651,10 @@ Requirements & Rules: ${sectionRules}
 
     return prompt;
 }
+
+// Document requests pass subject data separately from formatting and prior prose.
+export function needsChapterSources(topic: string, section: string, requested: boolean) {
+    const subject = [topic, section].join(" ");
+    return requested || FACTUAL_DOMAIN_PATTERN.test(subject) ||
+        /\b(latest|current|recent|today|as of|prices?|tax rates?|updated|effective date|installation|new features?|v?\d+\.\d+|[a-z]+\s+20\d\d)\b/i.test(subject);
+}
