@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
         const parentId = searchParams.get("parentId") || null;
         const folderId = searchParams.get("folderId") || null;
         const type = searchParams.get("type") || null;
-        const scope = searchParams.get("scope"); // "my" | "public" | "all"
+        const scope = searchParams.get("scope"); // "my" | "mine" | "private" | "public" | "all"
         const search = searchParams.get("search");
         const favorite = searchParams.get("favorite");
 
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
             // Specific user folder
             query = { userId, folderId: targetFolder };
         } else if (parentId === "root") {
-            if (scope === "my" || scope === "private") {
+            if (scope === "my" || scope === "mine" || scope === "private") {
                 query = { userId, folderId: { $in: [null, ""] } };
             } else if (scope === "public") {
                 query = { visibility: "public" };
@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
             }
         } else {
             // General / All Files view
-            if (scope === "my" || scope === "private") {
+            if (scope === "my" || scope === "mine" || scope === "private") {
                 query = { userId };
             } else if (scope === "public") {
                 query = { visibility: "public" };

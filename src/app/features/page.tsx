@@ -4300,7 +4300,7 @@ Generate 5 rigorous, practical interview questions (not trivial trivia). Return 
                 }`}>
                     <iframe
                         id="synthetic-data-iframe"
-                        src="/synthetic-data-generator/index.html?v=b67bbae9"
+                        src="/synthetic-data-generator/index.html?v=1a4c12c3"
                         className="w-full h-full border-none"
                         title="Synthetic Data Generator"
                     />
