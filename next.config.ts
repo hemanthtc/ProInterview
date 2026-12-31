@@ -71,6 +71,16 @@ const nextConfig: NextConfig = {
     async headers() {
         return [
             {
+                // Always revalidate the Synthetic Data Generator entry HTML so deploys pick up new hashed bundles
+                source: "/synthetic-data-generator/index.html",
+                headers: [
+                    {
+                        key: "Cache-Control",
+                        value: "no-cache, must-revalidate",
+                    },
+                ],
+            },
+            {
                 // Apply security headers to all routes
                 source: "/(.*)",
                 headers: securityHeaders,
