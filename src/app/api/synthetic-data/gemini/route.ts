@@ -29,6 +29,12 @@ export async function POST(req: NextRequest) {
     typeof body?.apiKey === "string"
       ? body.apiKey.trim().replace(/^(['"])(.+)\1$/, "$2")
       : "";
+  if (!custom && (body?.testKey || body?.stage === "probe")) {
+    return json(
+      { error: "Diagnostics require a custom API key." },
+      { status: 403 },
+    );
+  }
   if (
     !custom &&
     !(await getVerifiedSession(req)) &&
@@ -97,9 +103,16 @@ export async function POST(req: NextRequest) {
       ? body.stage !== "outline" &&
         needsChapterSources(body.topic, body.section, body.search === true)
       : isGroundingTopic(prompt);
-    if (/^gemini-[\w.-]+$/.test(String(body.model))) model = body.model;
+    if (custom && /^gemini-[\w.-]+$/.test(String(body.model)))
+      model = body.model;
+    const planning = ["guide", "research", "schema"].includes(body.stage);
+    const task =
+      search && planning
+        ? "Use Google Search to check the relevant authoritative sources for this plan. Describe what to cover, without teaching the lesson or generating sample data. Preserve the requested JSON format.\n" +
+          prompt
+        : prompt;
     const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts: [{ text: task }] }],
       generationConfig: {
         temperature: Number.isFinite(body.temperature) ? body.temperature : 0.5,
         maxOutputTokens: 8192,

@@ -655,6 +655,11 @@ Requirements & Rules: ${sectionRules}
 // Document requests pass subject data separately from formatting and prior prose.
 export function needsChapterSources(topic: string, section: string, requested: boolean) {
     const subject = [topic, section].join(" ");
-    return requested || FACTUAL_DOMAIN_PATTERN.test(subject) ||
-        /\b(latest|current|recent|today|as of|prices?|tax rates?|updated|effective date|installation|new features?|v?\d+\.\d+|[a-z]+\s+20\d\d)\b/i.test(subject);
+    // A distribution in probability is unrelated to a software distribution.
+    // Keep explicit source requests and time-sensitive qualifiers in either case.
+    const factualContext = /\b(statistics?|statistical|probability|probabilistic|binomial|gaussian|poisson|sampling|normal distribution)\b/i.test(subject)
+        ? subject.replace(/\bdistribution\b|\blaw of (?:large numbers|total probability)\b/gi, "")
+        : subject;
+    return requested || FACTUAL_DOMAIN_PATTERN.test(factualContext) ||
+        /\b(latest|current|recent|today|as of|prices?|tax rates?|updated|effective date|official syllabus|exam dates?|installation|new features?|v?\d+\.\d+|[a-z]+\s+20\d\d)\b/i.test(subject);
 }

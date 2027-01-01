@@ -1,0 +1,88 @@
+.guide-plan {
+  display: grid;
+  gap: 0.75rem;
+  overflow-y: auto;
+  max-height: 650px;
+  padding-right: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.guide-controls,
+.guide-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.guide-controls strong {
+  margin-right: auto;
+}
+.guide-card,
+.guide-context {
+  border: 1px solid var(--border-color, #8998aa50);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.guide-toggle {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 1rem;
+  width: 100%;
+}
+.guide-toggle[aria-expanded="true"],
+.guide-toggle:hover {
+  background: rgba(15, 145, 135, 0.09);
+}
+.guide-toggle span {
+  font: 600 0.9rem monospace;
+  color: var(--primary, #168e85);
+}
+.guide-toggle small {
+  margin-left: auto;
+  opacity: 0.85;
+}
+.guide-card dl,
+.guide-context {
+  margin: 0;
+  padding: 1rem;
+  line-height: 1.55;
+}
+.guide-card dl div {
+  display: grid;
+  grid-template-columns: minmax(125px, 24%) 1fr;
+  gap: 0.6rem;
+}
+.guide-card dl div + div,
+.guide-context p + p {
+  margin-top: 0.65rem;
+}
+.guide-card dt {
+  font-weight: 600;
+}
+.guide-card dd,
+.guide-context p,
+.guide-card ul {
+  margin: 0;
+}
+.guide-card ul {
+  padding-inline-start: 1rem;
+}
+.guide-sources a {
+  color: inherit;
+  text-decoration: underline;
+}
+@media (max-width: 700px) {
+  .guide-card dl div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+  .guide-toggle {
+    gap: 0.45rem;
+    padding: 0.8rem;
+  }
+}

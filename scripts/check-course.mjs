@@ -8,6 +8,14 @@ import {
 } from "../public/synthetic-data-generator/assets/course.mjs";
 import { needsChapterSources } from "../src/utils/topicClassifier.ts";
 
+const guide = {
+  level: "Intermediate",
+  prerequisite: "Samples",
+  topics: ["Observation", "Summary"],
+  example: "Compare two sample groups",
+  outcome: "Summarize the differences",
+  approach: "quantitative",
+};
 const field = (i) => ({
   label: "Concept " + i,
   description: "Explain a principle",
@@ -51,7 +59,7 @@ for (const count of [5, 14, 20])
           text: JSON.stringify({
             sections: JSON.parse(req.prompt.split("\n").at(-1)).map((f) => ({
               id: f.id,
-              notes: "Detailed explanation. ".repeat(10),
+              guide,
             })),
           }),
         });
@@ -119,9 +127,7 @@ test("keep good sections when a batch is incomplete", async (t) => {
     sizes.push(sections.length);
     return Response.json({
       text: JSON.stringify({
-        sections: sections
-          .slice(0, 4)
-          .map((f) => ({ id: f.id, notes: "Detailed notes. ".repeat(10) })),
+        sections: sections.slice(0, 4).map((f) => ({ id: f.id, guide })),
       }),
     });
   });

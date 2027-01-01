@@ -64,7 +64,10 @@ export function send(key, params) {
           signal,
           body: JSON.stringify({
             ...params,
-            model: current?.model || selectedModel || params.model,
+            model:
+              key === "__INTEGRATED__"
+                ? undefined
+                : current?.model || selectedModel || params.model,
             apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
           }),
         });

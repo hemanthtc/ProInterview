@@ -71,7 +71,17 @@ test("timeout reduces batch size without losing completed summaries", async () =
     })),
     5,
   ).map((f) => ({ ...f, origin: "Subject", notes: "" }));
-  fields[0].notes = "Completed before the interruption";
+  const guide = {
+    level: "Beginner",
+    prerequisite: "None",
+    topics: ["One", "Two"],
+    example: "Compare two cases",
+    outcome: "Identify differences",
+  };
+  Object.assign(fields[0], {
+    notes: "Completed before the interruption",
+    guide,
+  });
   const calls: string[][] = [];
   vi.stubGlobal(
     "fetch",
@@ -83,7 +93,7 @@ test("timeout reduces batch size without losing completed summaries", async () =
         text: JSON.stringify({
           sections: batch.map((f: { id: string }) => ({
             ...f,
-            notes: "Example details ".repeat(10),
+            guide,
           })),
         }),
       });
