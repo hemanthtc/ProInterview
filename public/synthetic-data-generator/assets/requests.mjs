@@ -19,6 +19,7 @@ export function begin(log) {
     requests: 0,
     interval: 1500,
     retries: 0,
+    exhausted: new Set(),
     tokens: 0,
   };
   return true;
@@ -59,24 +60,22 @@ export function send(key, params) {
   const execute = async () => {
     const signal = current?.controller.signal;
     const log = current?.log;
+    const integrated = key === "__INTEGRATED__";
+    const model = integrated ? undefined : selectedModel || params.model;
+    const diagnostic = params.testKey || params.stage === "probe";
+    const automatic = !model && !diagnostic;
+    let switched = false;
     for (let retry = 0; ; retry++) {
       signal?.throwIfAborted();
       await sleep(next - Date.now(), signal);
       signal?.throwIfAborted();
       const started = Date.now();
-      const model =
-        key === "__INTEGRATED__" ? undefined : selectedModel || params.model;
       const response = await submit(
         {
           ...params,
           model,
-          ...(current?.alternate &&
-          !model &&
-          !params.testKey &&
-          params.stage !== "probe"
-            ? { alternate: true }
-            : {}),
-          apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
+          autoModel: automatic ? current?.autoModel : undefined,
+          apiKey: integrated ? undefined : key.trim(),
         },
         signal,
         log,
@@ -93,20 +92,15 @@ export function send(key, params) {
         elapsed + "s",
         !response.ok && "HTTP " + response.status,
         data.code,
+        response.status === 429 &&
+          (integrated ? "Integrated API" : "Custom API"),
+        response.status === 429 && data.model,
       ]
         .filter(Boolean)
         .join(" · ");
       if (current) {
         current.requests += data.attempts ?? 1;
         current.tokens += data.usage?.totalTokenCount || 0;
-        if (
-          !model &&
-          response.status === 503 &&
-          retry === 0 &&
-          !params.testKey &&
-          params.stage !== "probe"
-        )
-          current.alternate = true;
         current.interval =
           response.status === 429
             ? Math.min(15000, current.interval * 2)
@@ -116,8 +110,7 @@ export function send(key, params) {
           response.ok ? "info" : "warn",
           detail +
             " • " +
-            (data.model || "Gemini") +
-            " • " +
+            (response.status === 429 ? "" : (data.model || "Gemini") + " • ") +
             current.requests +
             (current.requests === 1 ? " request • " : " requests • ") +
             current.retries +
@@ -140,34 +133,70 @@ export function send(key, params) {
         "dns",
         "reset",
       ].includes(data.code);
-      const limit =
-        params.stage === "probe" || params.testKey
-          ? 0
-          : response.status === 429
-            ? 1
-            : 2;
+      const quota = response.status === 429;
+      const fixed = ["quota_daily", "quota_zero", "quota_billing"].includes(
+        data.code,
+      );
+      if (fixed && current && data.model) current.exhausted.add(data.model);
+      const fallback =
+        automatic &&
+        !switched &&
+        current &&
+        (quota || response.status === 503) &&
+        data.fallbackModel &&
+        data.fallbackModel !== data.model &&
+        !current.exhausted.has(data.fallbackModel)
+          ? data.fallbackModel
+          : undefined;
+      const limit = diagnostic ? 0 : quota ? 1 : 2;
+      const quotaDelay =
+        data.code === "quota_minute" && !data.retryAfter ? 60 : 30;
+      const base = transientConnection ? 2 : quota ? quotaDelay : 5;
       const delay = Math.max(
         Number(data.retryAfter) || 0,
-        (transientConnection ? 2 : response.status === 429 ? 30 : 5) *
-          2 ** retry +
-          Math.random() * 2,
+        base * 2 ** retry + Math.random() * 2,
       );
-      if (data.retryAfter > 120)
-        failure.message +=
-          " Retry in at least " + data.retryAfter + " seconds.";
-      if (!current || !data.retryable || retry >= limit || delay > 120)
+      const bothFailed = switched && (quota || response.status === 503);
+      if (
+        !current ||
+        (!data.retryable && !fallback) ||
+        retry >= limit ||
+        bothFailed ||
+        delay > 120
+      ) {
+        if (bothFailed)
+          failure.message +=
+            " Both automatic models failed. No further automatic attempts.";
+        if (data.retryAfter > 0 && !fixed)
+          failure.message +=
+            " Wait at least " + data.retryAfter + " seconds before resuming.";
+        if (
+          quota &&
+          typeof data.code === "string" &&
+          data.code.startsWith("quota_")
+        ) {
+          if (data.code === "quota_daily")
+            failure.message += " Resume after the daily quota resets.";
+          failure.message += integrated
+            ? " Contact the ProInterview administrator to check the company project's limits."
+            : " Check this key's project and model limits in Google AI Studio.";
+        }
         throw failure;
+      }
+      if (fallback) {
+        // A timed-out alternative may need a smaller batch. Keep its model
+        // for that recovery too, so we do not re-send to an exhausted model.
+        current.autoModel = fallback;
+        switched = true;
+      }
       current.retries++;
       log(
         "warn",
         failure.message +
-          " Retrying in " +
+          (fallback ? " Switching to " + fallback + " in " : " Retrying in ") +
           Math.ceil(delay) +
-          "s (" +
-          (retry + 1) +
-          "/" +
-          limit +
-          ").",
+          "s" +
+          (fallback ? "." : " (" + (retry + 1) + "/" + limit + ")."),
       );
       await sleep(delay * 1000, signal);
     }
