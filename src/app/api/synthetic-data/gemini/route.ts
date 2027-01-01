@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getVerifiedSession } from "@/utils/auth";
 import { getWorkingGeminiKey, preferTextModels } from "@/utils/gemini";
 import { isGroundingTopic, needsChapterSources } from "@/utils/topicClassifier";
+import { transportFailure } from "@/utils/studioTransport";
 import { quotaFailure } from "@/utils/studioQuota";
 
 export const dynamic = "force-dynamic";
@@ -9,9 +10,25 @@ export const maxDuration = 60;
 const base = "https://generativelanguage.googleapis.com/v1beta/models";
 const json = NextResponse.json;
 
+async function readResponse(response: Response) {
+  try {
+    const data = await response.json();
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw new SyntaxError();
+    return data;
+  } catch (error) {
+    // An HTML error page must not hide a real provider status (e.g. 429).
+    if (!response.ok) return {};
+    throw error;
+  }
+}
+
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
-  const custom = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+  const custom =
+    typeof body?.apiKey === "string"
+      ? body.apiKey.trim().replace(/^(['"])(.+)\1$/, "$2")
+      : "";
   if (
     !custom &&
     !(await getVerifiedSession(req)) &&
@@ -19,22 +36,34 @@ export async function POST(req: NextRequest) {
     req.headers.get("x-guest-access") !== "true"
   )
     return json({ error: "Sign in or enter a custom key." }, { status: 401 });
-  if (body?.apiKey !== undefined && (!custom || /\s/.test(custom)))
+  if (body?.apiKey !== undefined && (!custom || /[^!-~]/.test(custom)))
     return json({ error: "Enter a valid API key." }, { status: 400 });
   const key = custom || getWorkingGeminiKey();
   if (!key) return json({ error: "Gemini key unavailable." }, { status: 400 });
   const headers = { "x-goog-api-key": key, "Content-Type": "application/json" };
-  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(50000)]);
+  const started = Date.now();
+  // Allow local development extra time for longer outlines. Production must
+  // still respond within the hosting function's 60 second deadline.
+  const deadline = AbortSignal.timeout(
+    body?.testKey
+      ? 15000
+      : process.env.NODE_ENV === "development"
+        ? 100000
+        : 50000,
+  );
+  const signal = AbortSignal.any([req.signal, deadline]);
+  let step = "prepare";
   let model = "gemini-flash-latest";
   let attempts = 0;
   try {
     const discover = async () => {
+      step = "model listing";
       const response = await fetch(base + "?pageSize=100", {
         headers,
         signal,
         cache: "no-store",
       });
-      const data = await response.json();
+      const data = await readResponse(response);
       if (!response.ok)
         return json(
           quotaFailure(
@@ -50,7 +79,9 @@ export async function POST(req: NextRequest) {
             m.supportedGenerationMethods?.includes("generateContent"),
           )
           .map((m: any) => m.name.replace(/^models\//, "")),
-      ).filter((m) => /^gemini-.*flash/.test(m) && m !== model);
+      ).filter(
+        (m) => /^gemini-.*flash/.test(m) && (body.testKey || m !== model),
+      );
       return models;
     };
     if (body?.testKey) {
@@ -80,13 +111,16 @@ export async function POST(req: NextRequest) {
     };
     while (attempts < 2) {
       attempts++;
+      step = "generation";
       const response = await fetch(base + "/" + model + ":generateContent", {
         method: "POST",
+        cache: "no-store",
         headers,
         signal,
         body: JSON.stringify(payload),
       });
-      const data = await response.json().catch(() => ({}));
+      step = "response";
+      const data = await readResponse(response);
       if (!response.ok) {
         const unsupported =
           response.status === 404 ||
@@ -94,7 +128,7 @@ export async function POST(req: NextRequest) {
             /search.*not supported|does not support.*search/i.test(
               data.error?.message || "",
             ));
-        if (attempts === 1 && unsupported) {
+        if (attempts === 1 && unsupported && body.stage !== "probe") {
           const options = await discover();
           if (!Array.isArray(options)) return options;
           if (options.length) {
@@ -155,15 +189,21 @@ export async function POST(req: NextRequest) {
         { headers: { "X-Grounded": String(sources.length > 0) } },
       );
     }
-  } catch {
-    return json(
-      {
-        error: "Gemini connection interrupted. Resume to try again.",
-        model,
-        attempts,
-      },
-      { status: 502 },
+  } catch (error) {
+    const { status, ...failure } = transportFailure(
+      error,
+      deadline.aborted,
+      req.signal.aborted,
     );
+    const elapsedMs = Date.now() - started;
+    console.warn("[Studio Gemini]", {
+      step,
+      model,
+      attempts,
+      elapsedMs,
+      code: failure.code,
+    });
+    return json({ ...failure, step, elapsedMs, model, attempts }, { status });
   }
   return json({ error: "Model unavailable." }, { status: 503 });
 }

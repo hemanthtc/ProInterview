@@ -9,7 +9,9 @@ export function quotaFailure(
     /billing disabled|enable billing|limit:\s*0\b|quotaValue":"0"/i.test(
       details,
     );
-  const delay = error?.details?.find((d: any) => d.retryDelay)?.retryDelay;
+  const delay = Array.isArray(error?.details)
+    ? error.details.find((d: any) => d?.retryDelay)?.retryDelay
+    : undefined;
   const seconds = retryHeader
     ? Number(retryHeader) || (Date.parse(retryHeader) - Date.now()) / 1000
     : 0;

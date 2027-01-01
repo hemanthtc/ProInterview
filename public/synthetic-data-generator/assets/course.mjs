@@ -107,7 +107,7 @@ export async function research(
         count +
         " distinct sections for " +
         JSON.stringify(topic) +
-        '. Plan only, no time-sensitive claims. Return JSON {"fields":[{"label":"title without number","description":"learning goal and specific subtopics","rules":"planned examples and outcome","search":false}]}. Set search true for changing, disputed, version-specific, precise historical or high-stakes facts.',
+        '. Compact outline only. Use short titles, one sentence for description and one for rules. Defer explanations, sources and time-sensitive claims to research. Return JSON {"fields":[{"label":"title without number","description":"learning goal and specific subtopics","rules":"planned examples and outcome","search":false}]}. Set search true for changing, disputed, version-specific, precise historical or high-stakes facts.',
       "",
       false,
       true,
@@ -153,7 +153,10 @@ export async function research(
         temperature: 0.25,
       });
     } catch (error) {
-      if (batch.length > 1 && error.code === "incomplete") {
+      if (
+        batch.length > 1 &&
+        ["incomplete", "response_timeout"].includes(error.code)
+      ) {
         size = Math.ceil(batch.length / 2);
         continue;
       }

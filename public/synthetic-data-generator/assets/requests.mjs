@@ -1,6 +1,11 @@
 let job,
   tail = Promise.resolve(),
   next = 0;
+// Model choice is scoped to this page and reset when the key changes.
+export let selectedModel = "";
+export function selectModel(model) {
+  selectedModel = model;
+}
 export let mode = "Balanced";
 export function setMode(value) {
   mode = value;
@@ -27,6 +32,7 @@ export function ensureActive() {
   job?.controller.signal.throwIfAborted();
 }
 function sleep(ms, signal) {
+  signal?.throwIfAborted();
   if (ms <= 0) return;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -49,21 +55,49 @@ export function send(key, params) {
       signal?.throwIfAborted();
       await sleep(next - Date.now(), signal);
       signal?.throwIfAborted();
-      const response = await fetch("/api/synthetic-data/gemini", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal,
-        body: JSON.stringify({
-          ...params,
-          model: current?.model || params.model,
-          apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
-        }),
-      });
+      const started = Date.now();
+      let response;
+      try {
+        response = await fetch("/api/synthetic-data/gemini", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            ...params,
+            model: current?.model || selectedModel || params.model,
+            apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
+          }),
+        });
+      } catch {
+        signal?.throwIfAborted();
+        // A lost browser response may still have consumed a generation. Don't
+        // automatically replay it without confirmation from the server.
+        throw Error(
+          "Browser lost contact with the Studio server. Check that the app is running and reconnect before resuming.",
+        );
+      }
       signal?.throwIfAborted();
-      const data = await response
-        .json()
-        .catch(() => ({ error: "Invalid API response." }));
+      const data = await response.json().catch(() => null);
       signal?.throwIfAborted();
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw Error(
+          "Studio server returned HTTP " +
+            response.status +
+            " without a usable API response. Check the app server or proxy logs.",
+        );
+      }
+      const step = params.testKey
+        ? "model listing"
+        : params.stage || "generation";
+      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+      const detail = [
+        step,
+        elapsed + "s",
+        !response.ok && "HTTP " + response.status,
+        data.code,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       if (current) {
         current.requests += data.attempts ?? 1;
         current.tokens += data.usage?.totalTokenCount || 0;
@@ -75,10 +109,12 @@ export function send(key, params) {
         next = Date.now() + current.interval;
         log(
           response.ok ? "info" : "warn",
-          (data.model || "Gemini") +
+          detail +
+            " • " +
+            (data.model || "Gemini") +
             " • " +
             current.requests +
-            " requests • " +
+            (current.requests === 1 ? " request • " : " requests • ") +
             current.retries +
             " retries • " +
             current.tokens +
@@ -86,18 +122,33 @@ export function send(key, params) {
         );
       }
       if (response.ok) return data;
-      const failure = Object.assign(Error(data.error || "Generation failed"), {
-        code: data.code,
-        status: response.status,
-      });
+      const failure = Object.assign(
+        Error("[" + detail + "] " + (data.error || "Generation failed")),
+        {
+          code: data.code,
+          status: response.status,
+        },
+      );
+      const transientConnection = [
+        "network",
+        "connect",
+        "dns",
+        "reset",
+      ].includes(data.code);
+      const limit =
+        params.stage === "probe" || params.testKey
+          ? 0
+          : transientConnection
+            ? 2
+            : 3;
       const delay = Math.max(
         Number(data.retryAfter) || 0,
-        15 * 2 ** retry + Math.random() * 2,
+        (transientConnection ? 2 : 15) * 2 ** retry + Math.random() * 2,
       );
       if (data.retryAfter > 120)
         failure.message +=
           " Retry in at least " + data.retryAfter + " seconds.";
-      if (!current || !data.retryable || retry >= 3 || delay > 120)
+      if (!current || !data.retryable || retry >= limit || delay > 120)
         throw failure;
       current.retries++;
       log(
@@ -107,7 +158,9 @@ export function send(key, params) {
           Math.ceil(delay) +
           "s (" +
           (retry + 1) +
-          "/3).",
+          "/" +
+          limit +
+          ").",
       );
       await sleep(delay * 1000, signal);
     }
@@ -125,4 +178,16 @@ export async function legacy(prompt, jsonMode, key, temperature, model) {
       model: model === "gemini-3-flash-preview" ? undefined : model,
     })
   ).text;
+}
+
+export async function probe(key) {
+  const data = await send(key, {
+    stage: "probe",
+    topic: "Connection test",
+    section: "",
+    jsonMode: true,
+    temperature: 0,
+    prompt: 'Respond with only this JSON object: {"ok":true}',
+  });
+  return data.model;
 }
