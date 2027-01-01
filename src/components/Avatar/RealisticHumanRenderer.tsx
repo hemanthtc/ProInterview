@@ -688,9 +688,20 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
 
     return (
         <div className={`relative flex items-center justify-center overflow-hidden select-none ${className}`}>
+            {/* Office Backdrop Layer (soft portrait depth-of-field, does not blur the 3D canvas) */}
+            <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-cover bg-center bg-no-repeat scale-105 blur-[2px] pointer-events-none"
+                style={{ backgroundImage: "url('/env/office_backdrop.jpg')" }}
+            />
+            <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-slate-950/10 to-slate-950/25 pointer-events-none"
+            />
+
             <div
                 ref={mountRef}
-                className="w-full h-full cursor-grab active:cursor-grabbing flex items-center justify-center"
+                className="relative z-[1] w-full h-full cursor-grab active:cursor-grabbing flex items-center justify-center"
             />
 
             {/* State Badge Overlay */}
