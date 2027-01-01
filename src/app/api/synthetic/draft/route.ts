@@ -29,6 +29,7 @@ async function handle(req: Request) {
       depth,
       notes,
       temperature,
+      cursor,
       updated,
     } = body.draft;
     if (
@@ -49,6 +50,7 @@ async function handle(req: Request) {
       depth,
       notes,
       temperature,
+      cursor,
       updated,
     };
     await collection.updateOne(

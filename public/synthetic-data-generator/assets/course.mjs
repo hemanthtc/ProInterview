@@ -1,4 +1,4 @@
-import { send, mode } from "./requests.mjs";
+import { send, mode, note, canShrink, ensureActive } from "./requests.mjs";
 import {
   scope,
   plain,
@@ -7,6 +7,7 @@ import {
   completeField,
   links as sources,
   report,
+  rows,
 } from "./guides.mjs";
 export { report };
 
@@ -100,8 +101,12 @@ export async function research(
       try {
         response = await request(topic, key, prompt, "", false, true);
       } catch (error) {
-        if (!pass && ["incomplete", "response_timeout"].includes(error.code))
+        if (!pass && canShrink(error)) {
+          note(
+            "The full guide could not finish. Retrying with a shorter outline, then filling only the missing chapters.",
+          );
           continue;
+        }
         throw error;
       }
       const { text, urls } = response;
@@ -121,17 +126,40 @@ export async function research(
       }
     }
   }
-  fields = fields.map((f) => (f.guide ? f : { ...f, notes: "" }));
-  await progress(fields.slice());
-  let size = { Economy: 6, Balanced: 5, Detailed: 3 }[mode];
+  const pendingField = (f) => f.isActive !== false && !f.guide;
+  const hint = fields.find(pendingField)?.retryPlan;
+  const maximum = { Economy: 6, Balanced: 5, Detailed: 3 }[mode] || 5;
+  let size =
+    Number.isInteger(hint?.size) && hint.size > 0
+      ? Math.min(maximum, hint.size)
+      : maximum;
+  let singleRetry = hint?.compact === true;
   const failures = new Map();
-  while (fields.some((f) => !f.guide)) {
-    const pending = fields.filter((f) => !f.guide);
+  fields = fields.map((f) => {
+    if (f.guide) return f;
+    const entry = { ...f, notes: "" };
+    delete entry.retryPlan;
+    return entry;
+  });
+  // Snapshot the next reduced batch so a restored draft polls the same job.
+  const checkpoint = async () => {
+    const copy = fields.slice();
+    const next = copy.findIndex(pendingField);
+    if (next >= 0 && (size !== maximum || singleRetry))
+      copy[next] = { ...copy[next], retryPlan: { size, compact: singleRetry } };
+    await progress(copy);
+  };
+  await checkpoint();
+  while (fields.some(pendingField)) {
+    const pending = fields.filter(pendingField);
     const batch = pending
       .filter((f) => f.search === pending[0].search)
       .slice(0, pending[0].search ? Math.min(size, 3) : size);
     const section = batch.map((f) => f.label + " " + f.description).join("\n");
-    const prompt = repairPrompt(topic, batch);
+    const prompt =
+      (singleRetry
+        ? "Use short phrases. Keep all required guide fields.\n"
+        : "") + repairPrompt(topic, batch);
     let result;
     try {
       result = await send(key, {
@@ -144,15 +172,23 @@ export async function research(
         temperature: 0.25,
       });
     } catch (error) {
-      if (
-        batch.length > 1 &&
-        ["incomplete", "response_timeout"].includes(error.code)
-      ) {
+      if (canShrink(error) && (batch.length > 1 || !singleRetry)) {
         size = Math.ceil(batch.length / 2);
+        singleRetry = batch.length === 1;
+        await checkpoint();
+        note(
+          singleRetry
+            ? "Retrying this chapter once with a shorter plan."
+            : "Reducing the next research batch to " +
+                size +
+                (size === 1 ? " chapter." : " chapters.") +
+                " Completed plans are saved.",
+        );
         continue;
       }
       throw error;
     }
+    singleRetry = false;
     const urls = sources(result.sources);
     if ((batch[0].search || result.searchRequired) && !urls.length)
       throw Error("Web evidence unavailable. Resume to retry.");
@@ -175,7 +211,8 @@ export async function research(
         missing = true;
       }
     }
-    await progress(fields.slice());
+    if (missing) size = Math.max(1, Math.floor(batch.length / 2));
+    await checkpoint();
     if (
       batch.some(
         (f) =>
@@ -183,7 +220,6 @@ export async function research(
       )
     )
       throw Error("Incomplete research. Resume to retry missing sections.");
-    if (missing) size = Math.max(1, Math.floor(batch.length / 2));
   }
   return { fields, researchNotes: report(fields) };
 }
@@ -219,7 +255,15 @@ export function validateExample(text, guide) {
   return validate(sections.filter((_, i) => i % 2 === 0).join("\n\n"));
 }
 
-export async function chapter(topic, key, f, prior, temp) {
+export async function chapter(
+  topic,
+  key,
+  f,
+  prior,
+  temp,
+  resume = null,
+  savePart = async () => {},
+) {
   const context = prior.map((p, i) => [
     p.title,
     i >= prior.length - 2 ? p.content.slice(-500) : "",
@@ -227,7 +271,7 @@ export async function chapter(topic, key, f, prior, temp) {
   const guide = f.guide;
   if (!guide)
     throw Error("Complete the research guide before generating this chapter.");
-  const instruction = [
+  const details = [
     scope,
     "Depth: " + mode,
     "Subject: " + topic,
@@ -239,7 +283,10 @@ export async function chapter(topic, key, f, prior, temp) {
         ...guide,
       }),
     "Earlier chapter endings for continuity: " + JSON.stringify(context),
-    "Write the full chapter in the user's language as readable Markdown, without repeating the chapter title. Cover every required topic in prerequisite order. Explain what it is, why it matters, how it works and when to use it. Define new terms. Use short ### headings, accessible diagrams or tables where helpful, common mistakes and relevant practice. Write math in readable text and put diagrams in fenced text blocks. Preserve all syntax characters. Scale explanations to the learner's level. Never claim execution without evidence.",
+  ].join("\n");
+  const lesson =
+    "Write the full chapter in the user's language as readable Markdown, without repeating the chapter title. Cover every required topic in prerequisite order. Explain what it is, why it matters, how it works and when to use it. Define new terms. Use short ### headings, accessible diagrams or tables where helpful, common mistakes and relevant practice. Write math in readable text and put diagrams in fenced text blocks. Preserve all syntax characters. Scale explanations to the learner's level. Never claim execution without evidence. Verify time-sensitive facts with dated primary sources.";
+  const application = [
     "Turn the planned example into a full worked illustration, then explain it step by step and interpret the result. Use these invisible markers on separate lines in order immediately before the corresponding content: <!--example-->, <!--steps-->, <!--result-->. After the result include practice and a concise recap. Use valid Markdown tables. Only include source code when directly relevant to the requested task. Verify changing claims with dated primary sources. Omit unsupported specifics and fabricated citations.",
     guide.approach === "programming"
       ? "Between example and steps provide a complete runnable program in a language-tagged fence, prerequisites, correct file names and run commands. Explain the purpose of each meaningful line and new keyword for beginners, trace execution with sample inputs, show expected output and boundary cases. For advanced learners explain trade-offs and pitfalls."
@@ -253,23 +300,59 @@ export async function chapter(topic, key, f, prior, temp) {
       ? "Use the requested exam scope. Include an original question after <!--practice--> and its answer with reasoning after <!--answer-->. Label generated questions as practice, never as official past questions. Verify any named official syllabus against its issuing body."
       : "",
   ].join("\n");
-  let content, urls;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await request(
+  const write = (instruction) =>
+    request(
       topic,
       key,
-      instruction +
-        (attempt
-          ? "\nInclude all required markers, full examples, explanations and results. Correct arithmetic and close all fences."
-          : ""),
+      details + "\n" + instruction,
       f.label + " " + f.description,
       f.search || !!f.urls?.length,
       false,
       temp,
     );
-    urls = result.urls;
+  let content, urls;
+  let part = resume?.section === f.name ? resume : null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let result;
+    const correction = attempt
+      ? "\nInclude all required markers, full examples, explanations and results. Correct arithmetic and close all fences."
+      : "";
+    if (!part) {
+      try {
+        result = await write(lesson + "\n" + application + correction);
+      } catch (error) {
+        if (!canShrink(error)) throw error;
+        note(
+          "Splitting the chapter into an explanation and a worked example. Both parts will be checked before export.",
+        );
+        const intro = await write(
+          lesson +
+            "\nWrite only the explanation of the planned concepts. Reserve the worked example, exercises and recap for part two. Use concise paragraphs, no HTML markers.",
+        );
+        part = {
+          section: f.name,
+          text: validate(intro.text),
+          urls: intro.urls,
+        };
+        await savePart(part);
+        ensureActive();
+      }
+    }
+    if (part) {
+      result = await write(
+        "Continue in the user's language with just the worked example, walkthrough, practice and recap. The explanation ends with " +
+          JSON.stringify(part.text.slice(-650)) +
+          "\n" +
+          application +
+          correction,
+      );
+    }
+    urls = [...new Set([...(part?.urls || []), ...result.urls])];
     try {
-      content = validateExample(result.text, guide);
+      content = validateExample(
+        (part ? part.text + "\n\n" : "") + result.text,
+        guide,
+      );
       break;
     } catch (error) {
       if (attempt) throw error;
@@ -360,4 +443,82 @@ export function refreshSources(fields) {
         }
       : f,
   );
+}
+
+// Progress is measured from validated records, independent of the last batch
+// size. Preserve the partial chapter separately from exportable content.
+export async function generate({
+  topic,
+  key,
+  fields,
+  document,
+  count,
+  prior,
+  temperature,
+  parse,
+  cursor,
+  save,
+  progress,
+}) {
+  const active = fields.filter((f) => f.isActive !== false);
+  const target = document ? active.length : count;
+  let size = document
+    ? 1
+    : Math.min(25, Math.max(1, Number(cursor?.size) || 25));
+  let batch =
+    cursor?.batch ?? (document ? prior.length : Math.ceil(prior.length / 25));
+  let records = prior.slice();
+  let part = cursor?.part;
+  const checkpoint = async () => {
+    ensureActive();
+    await save(records, records.length < target ? { size, batch, part } : null);
+    ensureActive();
+  };
+  await checkpoint();
+  while (records.length < target) {
+    const n = Math.min(target - records.length, size);
+    const total = batch + Math.ceil((target - records.length) / size);
+    progress(batch + 1, total, n, records.length, target);
+    let added;
+    if (document) {
+      added = await chapter(
+        topic,
+        key,
+        active[records.length],
+        records,
+        temperature,
+        part,
+        async (saved) => {
+          part = saved;
+          await checkpoint();
+        },
+      );
+      part = undefined;
+    } else {
+      try {
+        added = await rows(
+          topic,
+          key,
+          fields,
+          n,
+          batch,
+          total,
+          records,
+          temperature,
+          parse,
+        );
+      } catch (error) {
+        if (!canShrink(error) || n === 1) throw error;
+        size = Math.ceil(n / 2);
+        note("Reducing the next batch to " + size + " records.");
+        await checkpoint();
+        continue;
+      }
+      validateRows(added, records, active, n);
+    }
+    records = [...records, ...added];
+    batch++;
+    await checkpoint();
+  }
+  return records;
 }

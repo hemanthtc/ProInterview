@@ -1,5 +1,5 @@
 // Structured plans are shared by Research, Outline, generation and draft recovery.
-import { send, mode } from "./requests.mjs";
+import { send, mode, canShrink, note } from "./requests.mjs";
 
 export const scope = `Use the user's language and interpret ambiguous terms from the whole request. Respect the requested scope, audience, region, period, exam and depth. No default industry, country, programming language or cultural viewpoint. Avoid stereotypes and assumptions about people or groups. Distinguish evidence from opinion, identify uncertainty, and give perspectives weight according to reliable evidence.`;
 const guideOnly = `Plan only. Keep values concise, plain, single-line text. No lesson prose, source code, commands, pseudocode, worked calculations, solutions, actual questions or answers, data rows, Markdown or invented URLs. Describe what to demonstrate without doing it. For facts that change, use official primary sources and effective dates when searching. List the verification required instead of guessing.`;
@@ -260,14 +260,26 @@ export async function schema(topic, key, count, parse, current = []) {
       types.join(", ") +
       '","description":"purpose","rules":"field constraints"}]}. Set search true when current facts are required.',
   ].join("\n");
-  const result = await send(key, {
-    topic,
-    section: edits.map((f) => f.label).join(" "),
-    stage: "schema",
-    prompt,
-    jsonMode: true,
-    temperature: 0.2,
-  });
+  const makeSchema = (prompt) =>
+    send(key, {
+      topic,
+      section: edits.map((f) => f.label).join(" "),
+      stage: "schema",
+      prompt,
+      jsonMode: true,
+      temperature: 0.2,
+    });
+  let result;
+  try {
+    result = await makeSchema(prompt);
+  } catch (error) {
+    if (!canShrink(error)) throw error;
+    note("Retrying the dataset plan with shorter field descriptions.");
+    result = await makeSchema(
+      prompt +
+        "\nKeep the same field requirements. Limit every description and rule to a brief phrase.",
+    );
+  }
   const data = parse(result.text);
   const dataset = {
     purpose: plain(data.purpose),

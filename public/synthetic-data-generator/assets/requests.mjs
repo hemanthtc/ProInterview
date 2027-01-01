@@ -1,3 +1,4 @@
+import { submit } from "./jobs.mjs";
 let job,
   tail = Promise.resolve(),
   next = 0;
@@ -46,6 +47,13 @@ function sleep(ms, signal) {
     signal?.addEventListener("abort", cancel, { once: true });
   });
 }
+export function note(message) {
+  job?.log("warn", message);
+}
+export function canShrink(error) {
+  return ["response_timeout", "incomplete"].includes(error?.code);
+}
+
 export function send(key, params) {
   const current = job;
   const execute = async () => {
@@ -56,39 +64,26 @@ export function send(key, params) {
       await sleep(next - Date.now(), signal);
       signal?.throwIfAborted();
       const started = Date.now();
-      let response;
-      try {
-        response = await fetch("/api/synthetic-data/gemini", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal,
-          body: JSON.stringify({
-            ...params,
-            model:
-              key === "__INTEGRATED__"
-                ? undefined
-                : current?.model || selectedModel || params.model,
-            apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
-          }),
-        });
-      } catch {
-        signal?.throwIfAborted();
-        // A lost browser response may still have consumed a generation. Don't
-        // automatically replay it without confirmation from the server.
-        throw Error(
-          "Browser lost contact with the Studio server. Check that the app is running and reconnect before resuming.",
-        );
-      }
+      const model =
+        key === "__INTEGRATED__" ? undefined : selectedModel || params.model;
+      const response = await submit(
+        {
+          ...params,
+          model,
+          ...(current?.alternate &&
+          !model &&
+          !params.testKey &&
+          params.stage !== "probe"
+            ? { alternate: true }
+            : {}),
+          apiKey: key === "__INTEGRATED__" ? undefined : key.trim(),
+        },
+        signal,
+        log,
+        sleep,
+      );
       signal?.throwIfAborted();
-      const data = await response.json().catch(() => null);
-      signal?.throwIfAborted();
-      if (!data || typeof data !== "object" || Array.isArray(data)) {
-        throw Error(
-          "Studio server returned HTTP " +
-            response.status +
-            " without a usable API response. Check the app server or proxy logs.",
-        );
-      }
+      const { data } = response;
       const step = params.testKey
         ? "model listing"
         : params.stage || "generation";
@@ -104,7 +99,14 @@ export function send(key, params) {
       if (current) {
         current.requests += data.attempts ?? 1;
         current.tokens += data.usage?.totalTokenCount || 0;
-        if (response.ok && data.model) current.model = data.model;
+        if (
+          !model &&
+          response.status === 503 &&
+          retry === 0 &&
+          !params.testKey &&
+          params.stage !== "probe"
+        )
+          current.alternate = true;
         current.interval =
           response.status === 429
             ? Math.min(15000, current.interval * 2)
@@ -119,7 +121,7 @@ export function send(key, params) {
             current.requests +
             (current.requests === 1 ? " request • " : " requests • ") +
             current.retries +
-            " retries • " +
+            (current.retries === 1 ? " retry • " : " retries • ") +
             current.tokens +
             " reported tokens",
         );
@@ -141,12 +143,14 @@ export function send(key, params) {
       const limit =
         params.stage === "probe" || params.testKey
           ? 0
-          : transientConnection
-            ? 2
-            : 3;
+          : response.status === 429
+            ? 1
+            : 2;
       const delay = Math.max(
         Number(data.retryAfter) || 0,
-        (transientConnection ? 2 : 15) * 2 ** retry + Math.random() * 2,
+        (transientConnection ? 2 : response.status === 429 ? 30 : 5) *
+          2 ** retry +
+          Math.random() * 2,
       );
       if (data.retryAfter > 120)
         failure.message +=
