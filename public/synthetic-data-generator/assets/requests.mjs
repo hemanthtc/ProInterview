@@ -17,7 +17,7 @@ export function begin(log) {
     log,
     controller: new AbortController(),
     requests: 0,
-    interval: 1500,
+    interval: 2500,
     retries: 0,
     exhausted: new Set(),
     tokens: 0,
@@ -104,7 +104,7 @@ export function send(key, params) {
         current.interval =
           response.status === 429
             ? Math.min(15000, current.interval * 2)
-            : Math.max(1500, current.interval - 250);
+            : Math.max(2500, current.interval - 250);
         next = Date.now() + current.interval;
         log(
           response.ok ? "info" : "warn",

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import {
     connectDB,
     requireSession,
@@ -21,6 +22,9 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     try {
         await connectDB();
         const { id } = await ctx.params;
+        if (!mongoose.isValidObjectId(id)) {
+            return NextResponse.json({ error: "File not found" }, { status: 404 });
+        }
         const file = await SyntheticFile.findById(id).lean();
         if (!file) {
             return NextResponse.json({ error: "File not found" }, { status: 404 });
@@ -45,6 +49,9 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
     try {
         await connectDB();
         const { id } = await ctx.params;
+        if (!mongoose.isValidObjectId(id)) {
+            return NextResponse.json({ error: "File not found" }, { status: 404 });
+        }
         const existing = await SyntheticFile.findById(id);
         if (!existing) {
             return NextResponse.json({ error: "File not found" }, { status: 404 });
@@ -117,6 +124,9 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
     try {
         await connectDB();
         const { id } = await ctx.params;
+        if (!mongoose.isValidObjectId(id)) {
+            return NextResponse.json({ error: "File not found" }, { status: 404 });
+        }
         const existing = await SyntheticFile.findById(id);
         if (!existing) {
             return NextResponse.json({ error: "File not found" }, { status: 404 });

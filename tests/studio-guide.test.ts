@@ -315,9 +315,13 @@ test("a missing exam answer is repaired before the chapter is published", async 
     [],
     0.2,
   );
-  expect(api).toHaveBeenCalledTimes(2);
+  // Calls 1-2: initial draft + exam-answer repair; call 3: targeted coverage/depth revision for short fixture
+  expect(api).toHaveBeenCalledTimes(3);
   expect(JSON.parse(api.mock.calls[0][1].body).prompt).toContain(
     "original question",
+  );
+  expect(JSON.parse(api.mock.calls[2][1].body).prompt).toContain(
+    "Targeted revision",
   );
   expect(lesson.content).toContain("Answer and reasoning");
   expect(lesson.content).not.toContain("<!--");

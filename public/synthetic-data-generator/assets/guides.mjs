@@ -1,23 +1,59 @@
 // Structured plans are shared by Research, Outline, generation and draft recovery.
 import { send, mode, canShrink, note } from "./requests.mjs";
+import { getModeConfig } from "./modes.mjs";
+
+const blueprintCache = new Map();
+const BLUEPRINT_TTL_MS = 30 * 60_000;
+function cacheKey(key, topic, count) {
+  return (
+    String(key || "").slice(-12) +
+    "::" +
+    String(topic || "").trim().toLowerCase() +
+    "::" +
+    String(count || 0)
+  );
+}
+export function getCachedBlueprint(key, topic, count, currentMode) {
+  const hit = blueprintCache.get(cacheKey(key, topic, count));
+  if (!hit || Date.now() - hit.at > BLUEPRINT_TTL_MS) return null;
+  // Reuse verified blueprints when switching modes (e.g. Economy -> Detailed);
+  // re-running Research in the same mode performs a fresh research request.
+  if (currentMode && hit.mode === currentMode) return null;
+  return hit.fields.map((f) => ({ ...f }));
+}
+export function setCachedBlueprint(key, topic, count, fields, currentMode) {
+  if (!Array.isArray(fields) || !fields.length) return;
+  blueprintCache.set(cacheKey(key, topic, count), {
+    at: Date.now(),
+    mode: currentMode || mode,
+    fields: fields.map((f) => ({ ...f })),
+  });
+}
+export function clearBlueprintCache() {
+  blueprintCache.clear();
+}
 
 export const scope = `Use the user's language and interpret ambiguous terms from the whole request. Respect the requested scope, audience, region, period, exam and depth. No default industry, country, programming language or cultural viewpoint. Avoid stereotypes and assumptions about people or groups. Distinguish evidence from opinion, identify uncertainty, and give perspectives weight according to reliable evidence.`;
 const guideOnly = `Plan only. Keep values concise, plain, single-line text. No lesson prose, source code, commands, pseudocode, worked calculations, solutions, actual questions or answers, data rows, Markdown or invented URLs. Describe what to demonstrate without doing it. For facts that change, use official primary sources and effective dates when searching. List the verification required instead of guessing.`;
 const guideSpec = `"guide":{"level":"reader level","prerequisite":"knowledge needed or None","topics":["specific topic","another topic"],"example":"brief description of the application or demonstration to include","approach":"programming | quantitative | analysis | practical | other","visual":"useful diagram or table to plan, or empty","outcome":"what the learner can now do","verify":"facts or syllabus to check, or empty","exam":false},"search":false`;
-const guideRules = `Choose exactly one approach per section by meaning, never by a word match. Use programming only when writing code is a learning objective. Use quantitative for mathematical reasoning, analysis for interpreting evidence, practical for procedures, and other for remaining topics. Plan an appropriate illustrative example for each. Set exam true in every chapter for exam preparation. For a named exam, also set search true and use the official syllabus for the year requested, or the current official syllabus by default. Set search true where changing, disputed, historical, version-specific or high-stakes claims require sources. Use at least two distinct topics per chapter. Include all conceptually necessary steps, combining related subtopics into fewer chapters when needed. Avoid repetition. Never use an unrelated prerequisite as a chapter.`;
+const guideRules = `Choose exactly one approach per section by meaning, never by a word match. Use programming only when writing code is a learning objective. Use quantitative for mathematical reasoning, analysis for interpreting evidence, practical for procedures, and other for remaining topics. Plan an appropriate illustrative example for each. Set exam true in every chapter for exam preparation. For a named exam, also set search true and use the official syllabus for the year requested, or the current official syllabus by default. Set search true ONLY for specific changing, disputed, historical, version-specific or high-stakes claims that require live sources; keep search false for evergreen fundamentals and general setup. Use at least two distinct topics per chapter. Include all conceptually necessary steps, combining related subtopics into fewer chapters when needed. Avoid repetition. Never use an unrelated prerequisite as a chapter.`;
 
 export function outlinePrompt(topic, count) {
+  const cfg = getModeConfig(mode);
+  const minTopics = Math.max(2, cfg.minSubsections - 1);
   return [
     scope,
     guideOnly,
     guideRules,
-    "Design a " +
-      mode +
-      " learning guide for " +
+    "Design a complete subject-independent curriculum blueprint for " +
       JSON.stringify(topic) +
       ". Exactly " +
       count +
-      " ordered chapters. Identify essential concepts before assigning them to chapters. Begin at the foundations of THIS subject unless the learner requests an advanced starting point. Briefly recap outside prerequisites only where needed. End at the requested level with applied synthesis. Check coverage and progression before returning. Keep each chapter under 100 words.",
+      " ordered chapters. IMPORTANT: Topic coverage must be COMPLETE for the requested scope regardless of mode (do NOT omit core subfields such as internals, tooling, integration, testing, security, deployment, or advanced synthesis when the topic asks for beginner-to-advanced mastery). Identify all essential concepts before assigning them to chapters. Begin at the foundations of THIS subject unless the learner requests an advanced starting point. Briefly recap outside prerequisites only where needed. End at the requested level with applied synthesis. Plan at least " +
+      minTopics +
+      " distinct required topics per chapter (concise planning notes only — research effort: " +
+      cfg.researchEffort +
+      "). Check coverage and progression before returning. Keep each chapter under 110 words.",
     'Return JSON only {"fields":[{"label":"distinct title without numbering","description":"objective","rules":"teaching requirements or practice to plan",' +
       guideSpec +
       "}]}",
@@ -108,19 +144,26 @@ export function guideEntries(f) {
     [
       "Source checks",
       g.verify ||
-        (f.search ? "Check authoritative sources during generation." : ""),
+        (f.unverified
+          ? "Unverified — completed without live web search (grounding unavailable on this API key)."
+          : f.search
+            ? "Check authoritative sources during generation."
+            : ""),
     ],
     ["Learning outcome", g.outcome],
   ].filter(([, v]) => v);
 }
-export function completeField(f, item, urls) {
+export function completeField(f, item, urls, allowUnverified = false) {
   const guide = normalizeGuide(item.guide);
-  const search = f.search === true || item.search === true;
-  if (search && !urls.length) throw Error("Source lookup required.");
+  const needsSearch = f.search === true || item.search === true;
+  if (needsSearch && !urls.length && !allowUnverified)
+    throw Error("Source lookup required.");
+  const unverified = needsSearch && !urls.length && allowUnverified;
   const entry = {
     ...f,
     guide,
-    search,
+    search: unverified ? false : needsSearch,
+    unverified: unverified ? true : undefined,
     dirty: false,
     urls,
     researchedAt: Date.now(),

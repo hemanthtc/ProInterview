@@ -52,6 +52,7 @@ function describe429(
   error: ProviderError,
   details: Detail[],
   retryAfter: number,
+  searchUsed = false,
 ) {
   const violations = [error, ...details].flatMap((d) =>
     Array.isArray(d.violations) ? d.violations : [],
@@ -77,11 +78,19 @@ function describe429(
   // daily/zero limit needs explicit evidence that every limit is per model.
   const modelOnly =
     limits.length > 0 && limits.every((l) => l.scope === "model");
+  const unknownSearchQuota =
+    searchUsed && !modelOnly && !minute && retryAfter === 0;
   const shared =
-    limits.some((l) => l.scope === "shared") || hints.scope === "shared";
+    limits.some((l) => l.scope === "shared") ||
+    hints.scope === "shared" ||
+    unknownSearchQuota;
   const canSwitch =
     !billing && !shared && (!fixed || modelOnly) && retryAfter <= 120;
-  const retryable = !fixed && (minute || retryAfter > 0) && retryAfter <= 120;
+  const retryable =
+    !fixed &&
+    !unknownSearchQuota &&
+    (minute || retryAfter > 0) &&
+    retryAfter <= 120;
   const code = billing
     ? "quota_billing"
     : zero
@@ -100,7 +109,14 @@ function describe429(
     quota_minute: "Gemini's per-minute limit was reached.",
     quota_temporary:
       "Google requested a wait without specifying the quota window.",
-    quota_unknown: "Google did not specify a quota window or retry time.",
+    quota_unknown:
+      searchUsed || /grounding|google[ _-]?search/i.test(message)
+        ? "Google Search grounding quota reached or unavailable on this API key. Free-tier keys often have limited or zero Search grounding quota."
+        : /tokens? per min|\btpm\b/i.test(message)
+          ? "Gemini's per-minute token limit was reached."
+          : /requests? per min|\brpm\b/i.test(message)
+            ? "Gemini's per-minute request limit was reached."
+            : "Google did not specify a quota window or retry time.",
   };
   const summary = limits
     .filter((l) => l.unit && (l.period || l.value !== undefined))
@@ -126,6 +142,7 @@ export function quotaFailure(
   status: number,
   provider: ProviderError | null | undefined,
   retryHeader: string | null,
+  searchUsed = false,
 ) {
   const error = provider || {};
   const details = Array.isArray(error.details)
@@ -147,7 +164,7 @@ export function quotaFailure(
       0,
     ),
   );
-  if (status === 429) return describe429(error, details, retryAfter);
+  if (status === 429) return describe429(error, details, retryAfter, searchUsed);
   if (
     [401, 403].includes(status) ||
     /API_KEY_INVALID|API key not valid/i.test(

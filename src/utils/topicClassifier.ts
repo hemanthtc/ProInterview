@@ -661,5 +661,5 @@ export function needsChapterSources(topic: string, section: string, requested: b
         ? subject.replace(/\bdistribution\b|\blaw of (?:large numbers|total probability)\b/gi, "")
         : subject;
     return requested || FACTUAL_DOMAIN_PATTERN.test(factualContext) ||
-        /\b(latest|current|recent|today|as of|prices?|tax rates?|updated|effective date|official syllabus|exam dates?|installation|new features?|v?\d+\.\d+|[a-z]+\s+20\d\d)\b/i.test(subject);
+        /\b(latest|current|recent|today|as of|prices?|tax rates?|updated|effective date|official syllabus|exam dates?|new features?|v?\d+\.\d+|[a-z]+\s+20\d\d)\b/i.test(subject);
 }

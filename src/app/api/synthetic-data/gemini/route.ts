@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getVerifiedSession } from "@/utils/auth";
 import { getWorkingGeminiKey, preferTextModels } from "@/utils/gemini";
@@ -12,6 +13,9 @@ const base = "https://generativelanguage.googleapis.com/v1beta/models";
 const lite = "gemini-flash-lite-latest";
 const flash = "gemini-flash-latest";
 const json = NextResponse.json;
+const modelPoolCache = new Map<string, { at: number; models: string[] }>();
+const MODEL_CACHE_TTL_MS = 10 * 60_000;
+const keyDigest = (k: string) => createHash("sha256").update(k).digest("hex");
 
 async function readResponse(response: Response) {
   try {
@@ -100,6 +104,7 @@ export async function POST(req: NextRequest) {
         temperature,
         search,
         jsonMode,
+        body.maxOutputTokens,
         body.alternate,
         body.autoModel,
       ]),
@@ -128,6 +133,7 @@ type RequestBody = {
   search?: boolean;
   jsonMode?: boolean;
   temperature?: number;
+  maxOutputTokens?: number;
   alternate?: boolean;
   autoModel?: string;
 };
@@ -148,10 +154,11 @@ async function generate(
   const light = ["guide", "research", "schema", "rows", "probe"].includes(
     body.stage || "",
   );
-  // Keep supporting the old alternate flag for open Studio tabs. An
-  // automatic preference must be one of the two Studio text models.
+  // Keep supporting the old alternate flag for open Studio tabs. Allow any
+  // valid Flash text model discovered for this API key.
   const preference =
-    body.autoModel === lite || body.autoModel === flash
+    typeof body.autoModel === "string" &&
+    /^gemini-[\w.-]*flash[\w.-]*$/i.test(body.autoModel)
       ? body.autoModel
       : undefined;
   let model =
@@ -182,10 +189,9 @@ async function generate(
             m.supportedGenerationMethods?.includes("generateContent"),
           )
           .map((m: any) => m.name.replace(/^models\//, "")),
-      ).filter(
-        (m) => /^gemini-.*flash/.test(m) && (body.testKey || m !== model),
-      );
-      return models;
+      ).filter((m) => /^gemini-.*flash/.test(m));
+      modelPoolCache.set(keyDigest(key), { at: Date.now(), models });
+      return models.filter((m) => body.testKey || m !== model);
     };
     if (body?.testKey) {
       const result = await discover();
@@ -208,14 +214,98 @@ async function generate(
         ? "Use Google Search to check the relevant authoritative sources for this plan. Describe what to cover, without teaching the lesson or generating sample data. Preserve the requested JSON format.\n" +
           prompt
         : prompt;
-    const payload = {
+    const guideObjectSchema = {
+      type: "OBJECT",
+      properties: {
+        level: { type: "STRING" },
+        prerequisite: { type: "STRING" },
+        topics: { type: "ARRAY", items: { type: "STRING" } },
+        example: { type: "STRING" },
+        approach: {
+          type: "STRING",
+          enum: [
+            "programming",
+            "quantitative",
+            "analysis",
+            "practical",
+            "other",
+          ],
+        },
+        visual: { type: "STRING" },
+        outcome: { type: "STRING" },
+        verify: { type: "STRING" },
+        exam: { type: "BOOLEAN" },
+      },
+      required: [
+        "level",
+        "prerequisite",
+        "topics",
+        "example",
+        "approach",
+        "outcome",
+        "exam",
+      ],
+    };
+    const guideOutlineSchema = {
+      type: "OBJECT",
+      properties: {
+        fields: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              label: { type: "STRING" },
+              description: { type: "STRING" },
+              rules: { type: "STRING" },
+              search: { type: "BOOLEAN" },
+              guide: guideObjectSchema,
+            },
+            required: ["label", "description", "rules"],
+          },
+        },
+      },
+      required: ["fields"],
+    };
+    const researchSectionsSchema = {
+      type: "OBJECT",
+      properties: {
+        sections: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              id: { type: "STRING" },
+              search: { type: "BOOLEAN" },
+              guide: guideObjectSchema,
+            },
+            required: ["id", "guide"],
+          },
+        },
+      },
+      required: ["sections"],
+    };
+    const activeSchema =
+      body.jsonMode && !search
+        ? body.stage === "guide"
+          ? guideOutlineSchema
+          : body.stage === "research"
+            ? researchSectionsSchema
+            : undefined
+        : undefined;
+    const requestedTokens =
+      typeof body.maxOutputTokens === "number" &&
+      Number.isFinite(body.maxOutputTokens)
+        ? Math.max(256, Math.min(8192, Math.floor(body.maxOutputTokens)))
+        : 8192;
+    const payload: Record<string, any> = {
       contents: [{ role: "user", parts: [{ text: task }] }],
       generationConfig: {
         temperature: Number.isFinite(body.temperature) ? body.temperature : 0.5,
-        maxOutputTokens: 8192,
+        maxOutputTokens: requestedTokens,
         ...(body.jsonMode && !search
           ? { responseMimeType: "application/json" }
           : {}),
+        ...(activeSchema ? { responseSchema: activeSchema } : {}),
       },
       ...(search ? { tools: [{ googleSearch: {} }] } : {}),
     };
@@ -233,6 +323,15 @@ async function generate(
       step = "response";
       const data = await readResponse(response);
       if (!response.ok) {
+        if (
+          attempts === 1 &&
+          response.status === 400 &&
+          payload.generationConfig.responseSchema &&
+          /response.?schema|schema/i.test(data.error?.message || "")
+        ) {
+          delete payload.generationConfig.responseSchema;
+          continue;
+        }
         const unsupported =
           response.status === 404 ||
           (response.status === 400 &&
@@ -251,18 +350,27 @@ async function generate(
           response.status,
           data.error,
           response.headers.get("retry-after"),
+          search,
         );
         // The browser schedules the retry after the provider's wait. Never
         // start a second generation inside a quota-limited HTTP request.
         const switchable =
           response.status === 503 ||
           ("canSwitch" in failure && failure.canSwitch);
-        const fallbackModel =
-          automatic && switchable && (model === lite || model === flash)
-            ? model === lite
-              ? flash
-              : lite
-            : undefined;
+        let fallbackModel: string | undefined;
+        if (automatic && switchable) {
+          const cached = modelPoolCache.get(keyDigest(key));
+          const pool =
+            cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS
+              ? cached.models
+              : [];
+          fallbackModel =
+            model === lite || model === flash
+              ? model === lite
+                ? flash
+                : lite
+              : pool.find((m) => m !== model);
+        }
         return json(
           {
             ...failure,
@@ -281,16 +389,22 @@ async function generate(
       const sources = (candidate?.groundingMetadata?.groundingChunks || [])
         .map((c: any) => c.web)
         .filter((w: any) => w?.uri?.startsWith("https://"));
-      if (!text || candidate.finishReason !== "STOP")
+      if (!text || candidate.finishReason !== "STOP") {
+        const truncated = candidate?.finishReason === "MAX_TOKENS";
         return json(
           {
-            error: "Incomplete response. Retry with a smaller batch.",
+            error: truncated
+              ? "Response hit the output token limit (truncated). Retrying with a smaller or split section."
+              : "Incomplete response. Retry with a smaller batch.",
             code: "incomplete",
+            truncated,
+            finishReason: candidate?.finishReason || null,
             model,
             attempts,
           },
           { status: 422 },
         );
+      }
       if (search && !sources.length)
         return json(
           {

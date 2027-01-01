@@ -270,7 +270,11 @@ test("split a timed-out chapter, checkpoint its explanation, resume just the exa
   const out = await generate({ ...opt, cursor });
   expect(out[0].content).toContain(intro.trim());
   expect(out[0].content).toContain("Result");
-  expect(api).toHaveBeenCalledTimes(4);
+  // Calls 1-4: timeout -> split intro -> daily quota -> resume example; call 5: targeted coverage/depth revision
+  expect(api).toHaveBeenCalledTimes(5);
+  expect(JSON.parse(api.mock.calls[4][1].body).prompt).toContain(
+    "Targeted revision",
+  );
   expect(cursor).toBeNull();
 });
 test("provider timeout, 503 and a fixed quota produce different retry decisions", async () => {

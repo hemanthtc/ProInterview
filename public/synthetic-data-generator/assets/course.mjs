@@ -1,15 +1,24 @@
 import { send, mode, note, canShrink, ensureActive } from "./requests.mjs";
+import { getModeConfig, estimateCostUsd } from "./modes.mjs";
+import {
+  validateChapterCoverage,
+  buildRevisionPrompt,
+  validateDocumentAssembly,
+  countWords,
+} from "./validator.mjs";
 import {
   scope,
   plain,
   outlinePrompt,
   repairPrompt,
   completeField,
+  getCachedBlueprint,
+  setCachedBlueprint,
   links as sources,
   report,
   rows,
 } from "./guides.mjs";
-export { report };
+export { report, validateChapterCoverage, validateDocumentAssembly };
 
 function check(value) {
   if (typeof value !== "string" || !value.trim())
@@ -54,6 +63,7 @@ async function request(
   search = false,
   json = false,
   temperature = 0.25,
+  maxOutputTokens,
 ) {
   const result = await send(key, {
     topic,
@@ -63,11 +73,17 @@ async function request(
     prompt,
     jsonMode: json,
     temperature,
+    ...(Number.isFinite(maxOutputTokens) ? { maxOutputTokens } : {}),
   });
   const urls = sources(result.sources);
   if ((search || result.searchRequired) && !urls.length)
     throw Error("Web evidence unavailable. Retry to continue.");
-  return { text: check(result.text), urls };
+  return {
+    text: check(result.text),
+    urls,
+    usage: result.usage,
+    model: result.model,
+  };
 }
 
 export async function research(
@@ -78,10 +94,25 @@ export async function research(
   progress,
   previous = [],
 ) {
+  const cfg = getModeConfig(mode);
   let fields =
     previous.length === count && previous.every((f) => f.origin === topic)
       ? previous.slice()
       : [];
+  if (!fields.length) {
+    const cached = getCachedBlueprint(key, topic, count, cfg.name);
+    if (cached && cached.every((f) => f.guide && !f.dirty)) {
+      note(
+        "Reusing cached research blueprint (" +
+          cached.length +
+          " chapters) for " +
+          cfg.name +
+          " mode.",
+      );
+      await progress(cached);
+      return { fields: cached, researchNotes: report(cached), reusedCache: true };
+    }
+  }
   if (!fields.length) {
     // One complete guide in the common case. Retry a malformed outline once.
     for (let pass = 0; pass < 2; pass++) {
@@ -116,19 +147,34 @@ export async function research(
           const entry = { ...f, origin: topic };
           try {
             return completeField(entry, raw[i], urls);
-          } catch {
+          } catch (fieldError) {
+            note(
+              "Chapter " +
+                (i + 1) +
+                " (" +
+                entry.label +
+                ") needs follow-up research: " +
+                (fieldError instanceof Error
+                  ? fieldError.message
+                  : "incomplete guide"),
+            );
             return entry;
           }
         });
         break;
       } catch (error) {
         if (pass) throw error;
+        note(
+          "Full guide response could not be parsed (" +
+            (error instanceof Error ? error.message : "invalid response") +
+            "). Retrying with a shorter outline, then filling each chapter.",
+        );
       }
     }
   }
   const pendingField = (f) => f.isActive !== false && !f.guide;
   const hint = fields.find(pendingField)?.retryPlan;
-  const maximum = { Economy: 6, Balanced: 5, Detailed: 3 }[mode] || 5;
+  const maximum = cfg.researchBatchSize;
   let size =
     Number.isInteger(hint?.size) && hint.size > 0
       ? Math.min(maximum, hint.size)
@@ -161,6 +207,7 @@ export async function research(
         ? "Use short phrases. Keep all required guide fields.\n"
         : "") + repairPrompt(topic, batch);
     let result;
+    let unverifiedFallback = false;
     try {
       result = await send(key, {
         topic,
@@ -172,7 +219,26 @@ export async function research(
         temperature: 0.25,
       });
     } catch (error) {
-      if (canShrink(error) && (batch.length > 1 || !singleRetry)) {
+      if (
+        batch[0].search &&
+        (error?.status === 429 || error?.status === 424)
+      ) {
+        note(
+          "Live web search returned HTTP " +
+            error.status +
+            " on this API key. Retrying without web search — affected chapters will be marked unverified.",
+        );
+        unverifiedFallback = true;
+        result = await send(key, {
+          topic,
+          section,
+          stage: "research",
+          prompt,
+          search: false,
+          jsonMode: true,
+          temperature: 0.25,
+        });
+      } else if (canShrink(error) && (batch.length > 1 || !singleRetry)) {
         size = Math.ceil(batch.length / 2);
         singleRetry = batch.length === 1;
         await checkpoint();
@@ -185,12 +251,17 @@ export async function research(
                 " Completed plans are saved.",
         );
         continue;
+      } else {
+        throw error;
       }
-      throw error;
     }
     singleRetry = false;
     const urls = sources(result.sources);
-    if ((batch[0].search || result.searchRequired) && !urls.length)
+    if (
+      !unverifiedFallback &&
+      (batch[0].search || result.searchRequired) &&
+      !urls.length
+    )
       throw Error("Web evidence unavailable. Resume to retry.");
     let items;
     try {
@@ -203,9 +274,14 @@ export async function research(
         : [];
       try {
         if (matches.length !== 1) throw Error("Missing or duplicated guide");
-        fields[fields.indexOf(f)] = completeField(f, matches[0], urls);
+        fields[fields.indexOf(f)] = completeField(
+          f,
+          matches[0],
+          urls,
+          unverifiedFallback,
+        );
       } catch {
-        if (matches[0]?.search)
+        if (!unverifiedFallback && matches[0]?.search)
           fields[fields.indexOf(f)] = { ...f, search: true };
         failures.set(f.id, (failures.get(f.id) || 0) + 1);
         missing = true;
@@ -221,7 +297,10 @@ export async function research(
     )
       throw Error("Incomplete research. Resume to retry missing sections.");
   }
-  return { fields, researchNotes: report(fields) };
+  if (fields.length && !fields.some(pendingField)) {
+    setCachedBlueprint(key, topic, count, fields, cfg.name);
+  }
+  return { fields, researchNotes: report(fields), reusedCache: false };
 }
 
 export function validate(text) {
@@ -271,9 +350,10 @@ export async function chapter(
   const guide = f.guide;
   if (!guide)
     throw Error("Complete the research guide before generating this chapter.");
+  const cfg = getModeConfig(mode);
   const details = [
     scope,
-    "Depth: " + mode,
+    "Selected Mode: " + cfg.name + " (" + cfg.costTier + " cost tier)",
     "Subject: " + topic,
     "Chapter plan: " +
       JSON.stringify({
@@ -284,8 +364,32 @@ export async function chapter(
       }),
     "Earlier chapter endings for continuity: " + JSON.stringify(context),
   ].join("\n");
+  const modeGuidance = [
+    "MODE DEPTH REQUIREMENTS (" + cfg.name + "):",
+    ...cfg.promptInstructions.map((line) => "- " + line),
+    "- Target examples: " + cfg.exampleCount.min + " to " + cfg.exampleCount.max + " meaningful example(s).",
+    "- Code/procedure explanation depth: " + cfg.codeExplanationDepth + ".",
+    cfg.includeComparisons
+      ? "- Include comparison table(s) where concepts or trade-offs contrast."
+      : "",
+    cfg.includeEdgeCases
+      ? "- Explicitly cover edge cases, failure modes, and architectural limitations."
+      : "",
+    cfg.includeDebugging
+      ? "- Include common errors and practical debugging/troubleshooting steps."
+      : "",
+    cfg.includeBestPractices
+      ? "- Include practical best practices."
+      : "",
+    cfg.exerciseCount > 0
+      ? "- Include " + cfg.exerciseCount + " exercise(s)/knowledge check(s)" + (cfg.name === "Detailed" ? " with concise reasoned solutions." : ".")
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
   const lesson =
-    "Write the full chapter in the user's language as readable Markdown, without repeating the chapter title. Cover every required topic in prerequisite order. Explain what it is, why it matters, how it works and when to use it. Define new terms. Use short ### headings, accessible diagrams or tables where helpful, common mistakes and relevant practice. Write math in readable text and put diagrams in fenced text blocks. Preserve all syntax characters. Scale explanations to the learner's level. Never claim execution without evidence. Verify time-sensitive facts with dated primary sources.";
+    "Write the full chapter in the user's language as readable Markdown, without repeating the chapter title. Cover EVERY required topic in prerequisite order. Explain what it is, why it matters, how it works and when to use it. Define new terms. Use clear ### headings, accessible diagrams or tables where helpful, and relevant practice. Write math in readable text and put diagrams in fenced text blocks. Preserve all syntax characters. Scale explanations to the learner's level. Never claim execution without evidence. Verify time-sensitive facts with dated primary sources.\n" +
+    modeGuidance;
   const application = [
     "Turn the planned example into a full worked illustration, then explain it step by step and interpret the result. Use these invisible markers on separate lines in order immediately before the corresponding content: <!--example-->, <!--steps-->, <!--result-->. After the result include practice and a concise recap. Use valid Markdown tables. Only include source code when directly relevant to the requested task. Verify changing claims with dated primary sources. Omit unsupported specifics and fabricated citations.",
     guide.approach === "programming"
@@ -309,6 +413,7 @@ export async function chapter(
       f.search || !!f.urls?.length,
       false,
       temp,
+      cfg.chapterMaxOutputTokens,
     );
   let content, urls;
   let part = resume?.section === f.name ? resume : null;
@@ -358,11 +463,72 @@ export async function chapter(
       if (attempt) throw error;
     }
   }
+  let finalContent = content + references(urls);
+  let validation = validateChapterCoverage(f.label, finalContent, guide, cfg);
+  let revisions = 0;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  if (
+    validation.status === "needs_revision" &&
+    cfg.maxRevisionAttempts > 0 &&
+    (validation.missing_topics.length > 0 ||
+      validation.depth_check === "insufficient" ||
+      validation.abrupt_ending)
+  ) {
+    revisions = 1;
+    note(
+      "Chapter \"" +
+        f.label +
+        "\" needs targeted revision (" +
+        validation.issues.join(", ") +
+        "; " +
+        validation.word_count +
+        " words). Expanding missing sections only.",
+    );
+    try {
+      const revPrompt = buildRevisionPrompt(topic, f, validation, cfg);
+      const revResult = await write(revPrompt);
+      totalInputTokens += revResult.usage?.promptTokenCount || 0;
+      totalOutputTokens += revResult.usage?.candidatesTokenCount || 0;
+      const revText = check(revResult.text);
+      if (
+        revText.length >= 80 &&
+        !finalContent.includes(revText.slice(0, 120))
+      ) {
+        const cleanBody = finalContent
+          .replace(/\n\n### Web sources returned for this chapter[\s\S]*$/i, "")
+          .trim();
+        const mergedUrls = [...new Set([...urls, ...(revResult.urls || [])])];
+        finalContent = cleanBody + "\n\n" + revText + references(mergedUrls);
+        validation = validateChapterCoverage(
+          f.label,
+          finalContent,
+          guide,
+          cfg,
+        );
+      }
+    } catch (revErr) {
+      note(
+        "Targeted revision skipped for \"" +
+          f.label +
+          "\": " +
+          (revErr instanceof Error ? revErr.message : "error"),
+      );
+    }
+  }
   return [
     {
       section: f.name,
       title: f.label,
-      content: content + references(urls),
+      content: finalContent,
+      validation,
+      metrics: {
+        words: countWords(finalContent),
+        revisions,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        mode: cfg.name,
+      },
     },
   ];
 }
@@ -460,6 +626,8 @@ export async function generate({
   save,
   progress,
 }) {
+  const cfg = getModeConfig(mode);
+  const startedAt = Date.now();
   const active = fields.filter((f) => f.isActive !== false);
   const target = document ? active.length : count;
   let size = document
@@ -519,6 +687,52 @@ export async function generate({
     records = [...records, ...added];
     batch++;
     await checkpoint();
+  }
+  if (document) {
+    const assembly = validateDocumentAssembly(records, active);
+    if (!assembly.ok) {
+      note(
+        "Document assembly check found issues: " +
+          assembly.issues.map((x) => x.type + ":" + x.chapter).join(", "),
+      );
+    }
+    const validationFailures = records
+      .filter((r) => r.validation?.status === "needs_revision")
+      .map((r) => r.validation);
+    const totalWords = assembly.totalWords;
+    const totalInTokens = records.reduce(
+      (sum, r) => sum + (r.metrics?.inputTokens || 0),
+      0,
+    );
+    const totalOutTokens = records.reduce(
+      (sum, r) => sum + (r.metrics?.outputTokens || 0),
+      0,
+    );
+    const estCost = estimateCostUsd(
+      cfg.name === "Detailed" ? "gemini-flash-latest" : "gemini-flash-lite-latest",
+      totalInTokens,
+      totalOutTokens,
+    );
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    note(
+      "Summary [" +
+        cfg.name +
+        " · " +
+        cfg.costTier +
+        " tier]: " +
+        records.length +
+        "/" +
+        active.length +
+        " chapters · " +
+        totalWords +
+        " words · " +
+        validationFailures.length +
+        " chapter(s) needing review" +
+        (estCost > 0 ? " · est. revision cost $" + estCost : "") +
+        " · " +
+        elapsedSec +
+        "s",
+    );
   }
   return records;
 }
