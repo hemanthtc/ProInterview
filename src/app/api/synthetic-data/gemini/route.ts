@@ -9,6 +9,8 @@ import { quotaFailure } from "@/utils/studioQuota";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 const base = "https://generativelanguage.googleapis.com/v1beta/models";
+const lite = "gemini-flash-lite-latest";
+const flash = "gemini-flash-latest";
 const json = NextResponse.json;
 
 async function readResponse(response: Response) {
@@ -99,6 +101,7 @@ export async function POST(req: NextRequest) {
         search,
         jsonMode,
         body.alternate,
+        body.autoModel,
       ]),
       body.poll === true,
       () => generate(body, key, !!custom, AbortSignal.timeout(workerTimeoutMs)),
@@ -126,6 +129,7 @@ type RequestBody = {
   jsonMode?: boolean;
   temperature?: number;
   alternate?: boolean;
+  autoModel?: string;
 };
 
 async function generate(
@@ -141,13 +145,18 @@ async function generate(
   let step = "prepare";
   // Prefer fast planning, retain full Flash for detailed writing. A model
   // explicitly chosen by a Custom API user takes precedence over both.
-  const light = ["guide", "research", "schema", "rows"].includes(
+  const light = ["guide", "research", "schema", "rows", "probe"].includes(
     body.stage || "",
   );
+  // Keep supporting the old alternate flag for open Studio tabs. An
+  // automatic preference must be one of the two Studio text models.
+  const preference =
+    body.autoModel === lite || body.autoModel === flash
+      ? body.autoModel
+      : undefined;
   let model =
-    light !== (body.alternate === true)
-      ? "gemini-flash-lite-latest"
-      : "gemini-flash-latest";
+    preference ?? (light !== (body.alternate === true) ? lite : flash);
+  const automatic = !(custom && body.model) && body.stage !== "probe";
   let attempts = 0;
   try {
     const discover = async () => {
@@ -230,12 +239,7 @@ async function generate(
             /search.*not supported|does not support.*search/i.test(
               data.error?.message || "",
             ));
-        if (
-          attempts === 1 &&
-          unsupported &&
-          body.stage !== "probe" &&
-          !(custom && body.model)
-        ) {
+        if (attempts === 1 && unsupported && automatic && !preference) {
           const options = await discover();
           if (!Array.isArray(options)) return options;
           if (options.length) {
@@ -243,13 +247,26 @@ async function generate(
             continue;
           }
         }
+        const failure = quotaFailure(
+          response.status,
+          data.error,
+          response.headers.get("retry-after"),
+        );
+        // The browser schedules the retry after the provider's wait. Never
+        // start a second generation inside a quota-limited HTTP request.
+        const switchable =
+          response.status === 503 ||
+          ("canSwitch" in failure && failure.canSwitch);
+        const fallbackModel =
+          automatic && switchable && (model === lite || model === flash)
+            ? model === lite
+              ? flash
+              : lite
+            : undefined;
         return json(
           {
-            ...quotaFailure(
-              response.status,
-              data.error,
-              response.headers.get("retry-after"),
-            ),
+            ...failure,
+            fallbackModel,
             model,
             attempts,
           },

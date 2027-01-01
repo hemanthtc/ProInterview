@@ -17,7 +17,13 @@ async function ticket(payload) {
     const hash = await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(
-        JSON.stringify({ ...payload, alternate: undefined }),
+        // A pending retry can be running on the alternate model when the
+        // page reloads. Manual model changes still invalidate the receipt.
+        JSON.stringify({
+          ...payload,
+          alternate: undefined,
+          autoModel: undefined,
+        }),
       ),
     );
     const fingerprint = Array.from(new Uint8Array(hash)).join(".");
@@ -60,7 +66,8 @@ function problem(status, data, response) {
   const retryAfter = response.headers.get("Retry-After");
   const seconds =
     Number(retryAfter) || (Date.parse(retryAfter) - Date.now()) / 1000;
-  const retryable = [429, 502, 503].includes(status);
+  const retryable =
+    [502, 503].includes(status) || (status === 429 && seconds > 0);
   return {
     error:
       status === 429
@@ -155,6 +162,17 @@ export async function submit(payload, signal, log, sleep) {
         );
       accepted = true;
       failures = 0;
+    } else if (
+      checking &&
+      status === 429 &&
+      !data.model &&
+      !(typeof data.code === "string" && data.code.startsWith("quota_"))
+    ) {
+      // A rate-limited lookup says nothing about the underlying request.
+      // Leave the receipt in place so Resume cannot duplicate the work.
+      throw Error(
+        "The website limited the status check. Wait and resume to check the same job.",
+      );
     } else if (status === 404 && data.code === "job_missing" && checking) {
       if (lost) {
         forget(jobId);

@@ -105,6 +105,56 @@ const payload = {
 };
 const pending = () => Response.json({ pending: true }, { status: 202 });
 const run = () => submit(payload, undefined, vi.fn(), async () => {});
+test("a throttled status lookup preserves the alternate-model job on reload", async () => {
+  const store = browser();
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(pending())
+    .mockResolvedValueOnce(new Response("Slow down", { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ text: "ready" }));
+  vi.stubGlobal("fetch", api);
+  await expect(
+    submit(
+      { ...payload, autoModel: "gemini-flash-latest" },
+      undefined,
+      vi.fn(),
+      async () => {},
+    ),
+  ).rejects.toThrow(/same job/);
+  expect(store.size).toBe(1);
+  expect((await run()).data.text).toBe("ready");
+  const calls = api.mock.calls.map(([, init]) => JSON.parse(init.body));
+  expect(calls.map((c) => !!c.poll)).toEqual([false, true, true]);
+  expect(new Set(calls.map((c) => c.jobId)).size).toBe(1);
+  expect(store.size).toBe(0);
+});
+
+test("a stored Gemini 429 completes the job and releases its receipt", async () => {
+  const store = browser();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(pending())
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: "Quota",
+            model: "gemini-flash-lite-latest",
+            code: "quota_unknown",
+            fallbackModel: "gemini-flash-latest",
+          },
+          { status: 429 },
+        ),
+      ),
+  );
+  expect(await run()).toMatchObject({
+    status: 429,
+    data: { fallbackModel: "gemini-flash-latest" },
+  });
+  expect(store.size).toBe(0);
+});
+
 test("a lost acknowledgement and a broken poll only repeat the lookup", async () => {
   const store = browser();
   const api = vi
@@ -230,7 +280,12 @@ test("provider timeout, 503 and a fixed quota produce different retry decisions"
     .fn()
     .mockResolvedValueOnce(
       Response.json(
-        { error: "Busy", retryable: true, model: "gemini-flash-lite-latest" },
+        {
+          error: "Busy",
+          retryable: true,
+          model: "gemini-flash-lite-latest",
+          fallbackModel: "gemini-flash-latest",
+        },
         { status: 503 },
       ),
     )
@@ -247,7 +302,9 @@ test("provider timeout, 503 and a fixed quota produce different retry decisions"
   const success = request();
   await vi.runAllTimersAsync();
   expect((await success).text).toBe("done");
-  expect(JSON.parse(api.mock.calls[1][1].body).alternate).toBe(true);
+  expect(JSON.parse(api.mock.calls[1][1].body).autoModel).toBe(
+    "gemini-flash-latest",
+  );
   const quota = expect(request()).rejects.toThrow("Daily quota");
   await vi.runAllTimersAsync();
   await quota;
