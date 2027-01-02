@@ -4,10 +4,11 @@ import { POST } from "@/app/api/synthetic-data/gemini/route";
 import { quotaFailure } from "@/utils/studioQuota";
 import * as manager from "../public/synthetic-data-generator/assets/requests.mjs";
 
-vi.mock("@/utils/auth", () => ({ getVerifiedSession: async () => null }));
+vi.mock("@/utils/auth", () => ({ getVerifiedSession: async () => ({identifier:"subscriber",role:"user"}) }));
 const lite = "gemini-flash-lite-latest";
 const flash = "gemini-flash-latest";
 const company = "unit-test-company-api-value";
+vi.mock("@/studio/access.mjs", () => ({ accountFor: async () => ({subscriptionPlan: "Pro Plan"}), paid: () => true }));
 const integrated = "__INTEGRATED__";
 const custom = "unit-test-custom-api-value";
 const quota = (error: object = {}, wait = "0") =>

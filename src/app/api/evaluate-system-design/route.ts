@@ -89,6 +89,11 @@ Return JSON only:
             // the shared prompt cache entirely rather than caching per-screenshot.
             const { data, mimeType: resolvedMimeType } = parseImageDataUrl(diagramImageBase64.trim(), mimeType);
             const visionPrompt = `${designPrompt}\n\nA screenshot of the candidate's whiteboard is attached — read the boxes, arrows, and labels directly from the image in addition to the notes above.`;
+            if (process.env.STUDIO_QUEUE_URL) {
+                const { interactiveCapacity } = await import("@/studio/interactive");
+                if (!await interactiveCapacity("gemini-3-flash-preview", visionPrompt))
+                    return Response.json({error:"Shared model is busy. Please retry shortly."},{status:429});
+            }
             const model = getGeminiModel();
             const result = await model.generateContent([
                 { text: visionPrompt },

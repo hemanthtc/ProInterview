@@ -49,7 +49,7 @@ CI runs `npm test`, then `npm run lint` (non-blocking — `continue-on-error: tr
 - Public pages that work without auth: `/`, `/labs`, `/coding-lab`, `/community`, `/login`.
 - `/api/run-code` and several other APIs require authentication.
 - Community chat falls back to an in-memory store when MongoDB is unavailable.
-- Node 18+ required; CI uses Node 20.
+- Use Node 24 for development, Amplify and CI.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

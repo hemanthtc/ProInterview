@@ -240,6 +240,10 @@ export async function generateWithFallback(
                     { model: modelName, generationConfig: options.generationConfig },
                     { timeout: thisModelTimeout }
                 );
+                if (process.env.STUDIO_QUEUE_URL) {
+                    const { interactiveCapacity } = await import("@/studio/interactive");
+                    if (!await interactiveCapacity(modelName, requestPayload)) continue;
+                }
                 const result = await model.generateContent(requestPayload);
                 const text = result.response.text();
                 if (!text || !text.trim()) {
@@ -272,31 +276,31 @@ export async function generateWithFallback(
                 if (is404) {
                     // Permanently record unsupported model for this key
                     quotaExhaustedModels.set(`${key}:${modelName}`, Date.now() + 24 * 60 * 60 * 1000);
-                    console.warn(`[Gemini API] Model ${modelName} not available for key (...${key.slice(-6)}); trying next model.`);
+                    console.warn(`[Gemini API] Model ${modelName} not available for configured credential; trying next model.`);
                     continue;
                 }
 
                 if (is429OrQuota) {
                     // Mark this specific model as quota exhausted and immediately rotate to next candidate model
                     quotaExhaustedModels.set(`${key}:${modelName}`, Date.now());
-                    console.warn(`[Gemini API] Quota/429 hit on key (...${key.slice(-6)}) model ${modelName}. Rotating to next candidate model.`);
+                    console.warn(`[Gemini API] Quota/429 hit on configured credential model ${modelName}. Rotating to next candidate model.`);
                     continue;
                 }
 
                 if (is503OrOverloaded) {
                     quotaExhaustedModels.set(`${key}:${modelName}`, Date.now());
-                    console.warn(`[Gemini API] 503 high demand on key (...${key.slice(-6)}) model ${modelName}. Rotating to next model.`);
+                    console.warn(`[Gemini API] 503 high demand on configured credential model ${modelName}. Rotating to next model.`);
                     continue;
                 }
 
                 if (isTimeoutOrAbort) {
                     // Use a shorter 5s cooldown for a single slow request (stored as now - 10s against 15s check)
                     quotaExhaustedModels.set(`${key}:${modelName}`, Date.now() - 10 * 1000);
-                    console.warn(`[Gemini API] Timeout on key (...${key.slice(-6)}) model ${modelName}. Rotating to fast fallback model.`);
+                    console.warn(`[Gemini API] Timeout on configured credential model ${modelName}. Rotating to fast fallback model.`);
                     continue;
                 }
 
-                console.warn(`[Gemini API] Transient error on key (...${key.slice(-6)}) model ${modelName}:`, err?.message || err);
+                console.warn(`[Gemini API] Transient error on configured credential model ${modelName}`);
                 continue;
             }
         }

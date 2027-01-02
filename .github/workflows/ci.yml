@@ -12,9 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
       - run: npm ci
+      - name: Package and load Studio worker
+        run: node infra/studio/package.mjs && node -e "require('./infra/studio/dist/index.cjs')"
       - name: Unit tests (required gate)
         run: npm test
       - name: Lint (non-blocking while pre-existing issues are paid down)

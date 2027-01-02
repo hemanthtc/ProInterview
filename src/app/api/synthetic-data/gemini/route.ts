@@ -1,3 +1,5 @@
+import { accountFor, paid } from "@/studio/access.mjs";
+import { interactiveCapacity } from "@/studio/interactive";
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getVerifiedSession } from "@/utils/auth";
@@ -43,13 +45,11 @@ export async function POST(req: NextRequest) {
     );
   }
   const session = custom ? null : await getVerifiedSession(req);
-  if (
-    !custom &&
-    !session &&
-    req.cookies.get("userLoggedIn")?.value !== "guest" &&
-    req.headers.get("x-guest-access") !== "true"
-  )
-    return json({ error: "Sign in or enter a custom key." }, { status: 401 });
+  if (!custom) {
+    if (!session) return json({ error: "Sign in or enter a custom key." }, { status: 401 });
+    if (!paid(await accountFor(session)))
+      return json({ error: "Integrated generation requires a paid plan. Choose Custom API." }, { status: 403 });
+  }
   if (body?.apiKey !== undefined && (!custom || /[^!-~]/.test(custom)))
     return json({ error: "Enter a valid API key." }, { status: 400 });
   const key = custom || getWorkingGeminiKey();
@@ -311,6 +311,10 @@ async function generate(
     };
     if (body.stage === "probe") payload.generationConfig.maxOutputTokens = 256;
     while (attempts < 2) {
+      if (!custom) {
+        if (!await interactiveCapacity(model,payload,true))
+          return json({code:"quota_minute",error:"Shared Studio capacity is busy. Try again later.",retryable:true,retryAfter:60,attempts,model},{status:429});
+      }
       attempts++;
       step = "generation";
       const response = await fetch(base + "/" + model + ":generateContent", {

@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ProInterview Studio background generation (deploy separately per environment)
+Parameters:
+  MongoSecret:
+    Type: String
+    Description: Secrets Manager name with MONGODB_URI field
+  GeminiSecret:
+    Type: String
+    Description: Secrets Manager name with GEMINI_API_KEY field
+Resources:
+  DeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  Tasks:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 1080
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetters.Arn
+        maxReceiveCount: 5
+  Credentials:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    Properties:
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+  Exports:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireExports
+            Status: Enabled
+            ExpirationInDays: 31
+  Worker:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: dist/
+      Handler: index.handler
+      Runtime: nodejs24.x
+      MemorySize: 1536
+      Timeout: 180
+      Environment:
+        Variables:
+          STUDIO_QUEUE_URL: !Ref Tasks
+          STUDIO_BUCKET: !Ref Exports
+          STUDIO_FONT: regular.woff2
+          STUDIO_KMS_KEY: !GetAtt Credentials.Arn
+          MONGODB_URI: !Sub '{{resolve:secretsmanager:${MongoSecret}:SecretString:MONGODB_URI}}'
+          GEMINI_API_KEY: !Sub '{{resolve:secretsmanager:${GeminiSecret}:SecretString:GEMINI_API_KEY}}'
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt Tasks.QueueName
+        - S3WritePolicy:
+            BucketName: !Ref Exports
+        - Statement:
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !GetAtt Credentials.Arn
+      Events:
+        Tasks:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Tasks.Arn
+            BatchSize: 1
+            ScalingConfig:
+              MaximumConcurrency: 3
+        Recovery:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+Outputs:
+  STUDIOQUEUEURL:
+    Value: !Ref Tasks
+  STUDIOBUCKET:
+    Value: !Ref Exports
+  STUDIOKMSKEY:
+    Value: !GetAtt Credentials.Arn

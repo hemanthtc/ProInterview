@@ -404,8 +404,10 @@ export async function chapter(
       ? "Use the requested exam scope. Include an original question after <!--practice--> and its answer with reasoning after <!--answer-->. Label generated questions as practice, never as official past questions. Verify any named official syllabus against its issuing body."
       : "",
   ].join("\n");
-  const write = (instruction) =>
-    request(
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  const write = async (instruction) => {
+    const result = await request(
       topic,
       key,
       details + "\n" + instruction,
@@ -415,6 +417,10 @@ export async function chapter(
       temp,
       cfg.chapterMaxOutputTokens,
     );
+    totalInputTokens += result.usage?.promptTokenCount || 0;
+    totalOutputTokens += result.usage?.candidatesTokenCount || 0;
+    return result;
+  };
   let content, urls;
   let part = resume?.section === f.name ? resume : null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -466,8 +472,6 @@ export async function chapter(
   let finalContent = content + references(urls);
   let validation = validateChapterCoverage(f.label, finalContent, guide, cfg);
   let revisions = 0;
-  let totalInputTokens = 0;
-  let totalOutputTokens = 0;
   if (
     validation.status === "needs_revision" &&
     cfg.maxRevisionAttempts > 0 &&
@@ -488,8 +492,6 @@ export async function chapter(
     try {
       const revPrompt = buildRevisionPrompt(topic, f, validation, cfg);
       const revResult = await write(revPrompt);
-      totalInputTokens += revResult.usage?.promptTokenCount || 0;
-      totalOutputTokens += revResult.usage?.candidatesTokenCount || 0;
       const revText = check(revResult.text);
       if (
         revText.length >= 80 &&
