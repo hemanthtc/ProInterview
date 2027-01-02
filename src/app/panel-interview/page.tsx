@@ -1,4 +1,8 @@
 "use client";
+import { useInterviewReadiness } from "@/hooks/useInterviewReadiness";
+import { InterviewReadinessModal } from "@/components/interview/InterviewReadinessModal";
+import { useQuestionCaption, SynchronizedQuestion } from "@/components/interview/SynchronizedQuestion";
+
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -19,7 +23,7 @@ import {
     Award,
 } from "lucide-react";
 import LabAuthBanner from "@/components/labs/LabAuthBanner";
-import { speakInterviewText, stopSpeechInterviewText } from "@/utils/speakInterview";
+import { browserVoiceAvailable, speakInterviewText, stopSpeechInterviewText } from "@/utils/speakInterview";
 import { getStorageItem } from "@/utils/storage";
 
 type SpeechRecognitionInstance = any;
@@ -133,10 +137,20 @@ export default function PanelInterviewPage() {
         setError("");
     }, [teardownAudioAndMic]);
 
+    const readiness = useInterviewReadiness(true);
+    const caption = useQuestionCaption();
+    const mounted = useRef(false);
+    const voice = useRef<Promise<boolean> | null>(null);
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
     const hasStartedRef = useRef(false);
     useEffect(() => {
         if (hasStartedRef.current) return;
         hasStartedRef.current = true;
+        readiness.connect(() => {});
+        voice.current = browserVoiceAvailable().catch(() => false);
 
         fetch("/api/panel-interviewer")
             .then((r) => r.json())
@@ -152,6 +166,8 @@ export default function PanelInterviewPage() {
         // Immediately pause speech recognition to isolate mic from AI speech playback
         stopListening();
         stopSpeechInterviewText();
+        caption.finish();
+        setIsSpeaking(false);
 
         setLoading(true);
         setError("");
@@ -163,6 +179,7 @@ export default function PanelInterviewPage() {
         try {
             const resume = typeof window !== "undefined" ? getStorageItem("userResumeCvText") || "" : "";
             const res = await fetch("/api/panel-interviewer", {
+                signal: AbortSignal.timeout(90000),
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -185,6 +202,12 @@ export default function PanelInterviewPage() {
                 .replace(/```json[\s\S]*?```/gi, "")
                 .trim();
 
+            if (!mounted.current) return;
+            if (opening && !cleanReply) throw new Error("No opening question");
+            readiness.questionReady();
+            const spoken = !mutedRef.current && !!cleanReply && await voice.current;
+            if (!mounted.current) return;
+            if (spoken) caption.begin(cleanReply);
             if (data.speakerId) setActiveId(data.speakerId);
             else if (data.passTo) setActiveId(data.passTo);
 
@@ -197,7 +220,9 @@ export default function PanelInterviewPage() {
                     speakerRole: data.speakerRole,
                 },
             ]);
-            if (!mutedRef.current && cleanReply) {
+            if (opening) await readiness.prepare(spoken ? "Browser voice" : "Text only");
+            if (!mounted.current) return;
+            if (spoken && !mutedRef.current) {
                 void speakInterviewText(cleanReply, {
                     provider: localStorage.getItem("aiProvider") || "gemini",
                     voiceLanguage: localStorage.getItem("voiceLanguage") || "en-IN",
@@ -206,7 +231,8 @@ export default function PanelInterviewPage() {
                         setIsSpeaking(true);
                         stopListening();
                     },
-                    onEnd: () => setIsSpeaking(false),
+                    onWord: caption.word,
+                    onEnd: () => { caption.finish(); setIsSpeaking(false); },
                 });
             }
             if (data.terminate) {
@@ -229,6 +255,7 @@ export default function PanelInterviewPage() {
                 }
             }
         } catch (e: unknown) {
+            if (opening && readiness.failed(() => void sendRef.current("", true))) return;
             setError(e instanceof Error ? e.message : "Failed");
         } finally {
             setLoading(false);
@@ -331,6 +358,7 @@ export default function PanelInterviewPage() {
                 : "bg-slate-950 text-white"
         }`}>
             <div className="max-w-4xl mx-auto px-4 py-8">
+                <InterviewReadinessModal readiness={readiness} />
                 {/* Header Container */}
                 <div className="mb-6 space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -379,7 +407,10 @@ export default function PanelInterviewPage() {
                         <h1 className="text-xl sm:text-2xl font-bold tracking-tight leading-tight">Multi-interviewer round</h1>
                         <button
                             type="button"
-                            onClick={() => setMuted(!muted)}
+                            onClick={() => {
+                                if (!muted) { stopSpeechInterviewText(); caption.finish(); setIsSpeaking(false); }
+                                setMuted(!muted);
+                            }}
                             title={muted ? "Unmute panelist voices" : "Mute panelist voices"}
                             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer transition ${
                                 isLight
@@ -559,7 +590,7 @@ export default function PanelInterviewPage() {
                                     {m.panelist} · {m.speakerRole}
                                 </div>
                             )}
-                            {m.content}
+                            {m.role === "assistant" && i === messages.length - 1 ? <SynchronizedQuestion text={m.content} caption={caption} /> : m.content}
                         </div>
                     ))}
                     {loading && (

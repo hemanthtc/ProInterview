@@ -1,3 +1,4 @@
+import { audioStarts, cueAt } from "@/utils/wordTiming";
 /**
  * Audio Playback and Viseme Synchronization Service.
  * Decodes Base64 WAV audio via Web Audio API, analyzes live RMS energy,
@@ -177,6 +178,10 @@ export class AvatarAudioService {
         }
     }
 
+    supportsAudio() { return typeof window !== "undefined" && !!(window.AudioContext || ("webkitAudioContext" in window)); }
+    playbackReady() { return this.audioCtx?.state === "running"; }
+    monitorContext() { return this.audioCtx; }
+
     private getAudioContext(): AudioContext | null {
         if (typeof window === "undefined") return null;
         if (!this.audioCtx) {
@@ -237,7 +242,8 @@ export class AvatarAudioService {
         onVisemeChange: (viseme: string, intensity: number) => void,
         onPlaybackEnded: () => void,
         onEnergyChange?: (energy: number) => void,
-        spokenText?: string
+        spokenText?: string,
+        cues?: { start: () => void; word: (index: number) => void; times?: number[] }
     ): Promise<PlaybackResult> {
         this.stopPlayback();
         const myPlaybackId = ++this.playbackId;
@@ -378,6 +384,8 @@ export class AvatarAudioService {
                 this.activeResolve = cancelActive;
 
                 // High-frequency synchronization loop driven by shared AudioContext.currentTime
+                const starts = cues && spokenText ? audioStarts(spokenText, audioBuffer, cues.times) : [];
+                let lastWord = -1;
                 const scheduledStart = ctx.currentTime;
 
                 const checkVisemes = () => {
@@ -400,6 +408,11 @@ export class AvatarAudioService {
 
                     const elapsed = Math.max(0, ctx.currentTime - scheduledStart);
 
+                    const word = cueAt(starts, elapsed);
+                    if (word !== lastWord) {
+                        lastWord = word;
+                        cues?.word(word);
+                    }
                     if (elapsed >= effectiveDuration) {
                         settle({ status: "completed", visemeSource }, true);
                         return;
@@ -473,6 +486,7 @@ export class AvatarAudioService {
 
                 try {
                     source.start(scheduledStart);
+                    cues?.start();
                     this.animFrameId = requestAnimationFrame(checkVisemes);
                 } catch (startErr) {
                     const msg = startErr instanceof Error ? startErr.message : "Audio source start failed";

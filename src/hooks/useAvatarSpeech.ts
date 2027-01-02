@@ -3,6 +3,8 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { avatarAudioService, validateAudioBase64, type PlaybackResult, type VisemeCue } from "@/services/avatarAudioService";
 import { piperWasmService } from "@/services/piperWasmService";
+import { browserVoiceAvailable } from "@/utils/speakInterview";
+import { followBrowserSpeech, words } from "@/utils/wordTiming";
 import { wordToVisemes } from "@/utils/lipSync";
 import { type AvatarState } from "@/components/Avatar/RealisticHumanRenderer";
 
@@ -10,6 +12,8 @@ export interface UseAvatarSpeechOptions {
     ttsEndpoint?: string;
     defaultSpeed?: number;
     onStart?: () => void;
+    onPrepared?: (kind: "Neural voice" | "Browser voice" | "Text only") => Promise<void>;
+    onWord?: (index: number) => void;
     onEnd?: () => void;
 }
 
@@ -27,6 +31,7 @@ export interface UseAvatarSpeechReturn {
 interface SynthesizedAudioPayload {
     audio_base64: string;
     visemes: VisemeCue[];
+    wordStarts?: number[];
     source: "wasm" | "server";
 }
 
@@ -55,6 +60,9 @@ function splitIntoSentences(text: string): string[] {
 }
 
 export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatarSpeechReturn {
+    const events = useRef(options);
+    useEffect(() => { events.current = options; }, [options]);
+    const stopTracking = useRef<(() => void) | null>(null);
     const {
         ttsEndpoint = "/api/tts/synthesize",
         defaultSpeed = 1.0,
@@ -107,6 +115,8 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
     }, []);
 
     const cleanupFallback = useCallback(() => {
+        stopTracking.current?.();
+        stopTracking.current = null;
         if (boundaryTimeoutRef.current) {
             clearTimeout(boundaryTimeoutRef.current);
             boundaryTimeoutRef.current = null;
@@ -198,10 +208,11 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
     }, [ttsEndpoint, stopInternal]);
 
     const speakBrowserFallback = useCallback(
-        async (cleanText: string, speed: number, requestId: number): Promise<void> => {
+        async (cleanText: string, speed: number, requestId: number, offset = 0): Promise<void> => {
             if (requestId !== requestIdRef.current) return;
 
-            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+            if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
+                await events.current.onPrepared?.("Text only");
                 notifyEndOnce(requestId);
                 return;
             }
@@ -209,15 +220,23 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             cleanupFallback();
             if (requestId !== requestIdRef.current) return;
 
-            notifyStartOnce(requestId);
+            if (events.current.onPrepared && !(await browserVoiceAvailable().catch(() => false))) {
+                if (requestId !== requestIdRef.current) return;
+                await events.current.onPrepared("Text only");
+                notifyEndOnce(requestId);
+                return;
+            }
+            if (requestId !== requestIdRef.current) return;
+            await events.current.onPrepared?.("Browser voice");
+            if (requestId !== requestIdRef.current) return;
 
             await new Promise<void>((resolve) => {
                 let settled = false;
                 const finishPlayback = () => {
                     if (settled) return;
                     settled = true;
-                    cleanupFallback();
                     if (requestId === requestIdRef.current) {
+                        cleanupFallback();
                         notifyEndOnce(requestId);
                     }
                     resolve();
@@ -390,6 +409,12 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         }, Math.max(120, 260 / Math.max(0.75, utterance.rate)));
                     }, 220);
 
+                    utterance.onstart = () => notifyStartOnce(requestId);
+                    if (events.current.onWord) {
+                        stopTracking.current = followBrowserSpeech(utterance, index => {
+                            if (requestId === requestIdRef.current) events.current.onWord?.(offset + index);
+                        });
+                    }
                     utterance.onend = finishPlayback;
                     utterance.onerror = finishPlayback;
 
@@ -424,6 +449,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
             const abortController = new AbortController();
             abortControllerRef.current = abortController;
 
+            let offset = 0;
             const sentences = splitIntoSentences(cleanText);
             const actualSpeed = speed || defaultSpeed;
 
@@ -456,7 +482,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ text: sentence, speed: actualSpeed }),
-                        signal: abortController.signal,
+                        signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(30000)]),
                     });
                     if (!res.ok || isStale()) return null;
                     const data = await res.json();
@@ -464,6 +490,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                     if (data && validateAudioBase64(data.audio_base64).ok) {
                         return {
                             audio_base64: data.audio_base64,
+                            wordStarts: Array.isArray(data.word_starts) ? data.word_starts : undefined,
                             visemes: Array.isArray(data.visemes) ? data.visemes : [],
                             source: "server",
                         };
@@ -489,14 +516,25 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                 sentence: string
             ): Promise<PlaybackResult> => {
                 if (isStale()) return { status: "cancelled" };
-                notifyStartOnce(myRequestId);
+                if (!hasStartedRef.current && events.current.onPrepared) {
+                    const decoded = await avatarAudioService.predecodeAudio(payload.audio_base64);
+                    if (isStale()) return { status: "cancelled" };
+                    if (!decoded?.duration) return { status: "error", error: "Audio unavailable" };
+                    await events.current.onPrepared("Neural voice");
+                    if (isStale()) return { status: "cancelled" };
+                }
                 return await avatarAudioService.playSpeechWithVisemes(
                     payload.audio_base64,
                     payload.visemes,
                     handleVisemeUpdate,
                     () => {},
                     handleEnergyUpdate,
-                    sentence
+                    sentence,
+                    {
+                        start: () => notifyStartOnce(myRequestId),
+                        word: index => { if (!isStale()) events.current.onWord?.(offset + index); },
+                        times: payload.wordStarts,
+                    }
                 );
             };
 
@@ -515,7 +553,7 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                     // If no audio came back from Tier 1 + Tier 2, speak ONLY remaining sentences via emergency fallback
                     if (!payload) {
                         const remaining = sentences.slice(i).join(" ");
-                        await speakBrowserFallback(remaining, actualSpeed, myRequestId);
+                        await speakBrowserFallback(remaining, actualSpeed, myRequestId, offset);
                         return;
                     }
 
@@ -548,9 +586,10 @@ export function useAvatarSpeech(options: UseAvatarSpeechOptions = {}): UseAvatar
                     if (playback.status === "error") {
                         console.warn("[AvatarSpeech] Neural audio playback failed, using browser emergency fallback for remaining text:", playback.error);
                         const remaining = sentences.slice(i).join(" ");
-                        await speakBrowserFallback(remaining, actualSpeed, myRequestId);
+                        await speakBrowserFallback(remaining, actualSpeed, myRequestId, offset);
                         return;
                     }
+                    offset += words(sentence).length;
                 }
 
                 if (!isStale()) {

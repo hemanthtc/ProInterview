@@ -1,3 +1,23 @@
+import { followBrowserSpeech } from "./wordTiming";
+
+let generation = 0;
+let stopTracking: (() => void) | undefined;
+export async function browserVoiceAvailable() {
+    const synth = window.speechSynthesis;
+    if (!synth || !window.SpeechSynthesisUtterance) return false;
+    if (!synth.getVoices().length) {
+        await new Promise<void>(resolve => {
+            const done = () => {
+                clearTimeout(timer);
+                synth.removeEventListener("voiceschanged", done);
+                resolve();
+            };
+            const timer = setTimeout(done, 2000);
+            synth.addEventListener("voiceschanged", done);
+        });
+    }
+    return synth.getVoices().length > 0;
+}
 let activeAudio: HTMLAudioElement | null = null;
 let isHalted = false;
 
@@ -25,6 +45,9 @@ function cleanInterviewSpeechText(text: string): string {
  * Stop and cancel all active interview speech synthesis and audio playback immediately.
  */
 export function stopSpeechInterviewText(): void {
+    generation++;
+    stopTracking?.();
+    stopTracking = undefined;
     isHalted = true;
     if (typeof window !== "undefined") {
         if ("speechSynthesis" in window) {
@@ -58,6 +81,7 @@ export async function speakInterviewText(
         pitch?: number;
         rate?: number;
         isListening?: () => boolean;
+        onWord?: (index: number) => void;
         onStart?: () => void;
         onEnd?: () => void;
     } = {}
@@ -67,8 +91,8 @@ export async function speakInterviewText(
     isHalted = false;
 
     const clean = cleanInterviewSpeechText(text);
-    if (!clean) return;
-    if (opts.isListening?.() || isHalted) return;
+    const id = generation;
+    if (!clean || opts.isListening?.() || isHalted) return opts.onEnd?.();
 
     const voiceLanguage = opts.voiceLanguage || "en-US";
 
@@ -130,18 +154,23 @@ export async function speakInterviewText(
         utterance.rate = Math.max(0.5, Math.min(1.5, customRate));
         utterance.volume = 1.0;
 
-        utterance.onstart = () => opts.onStart?.();
-        utterance.onend = () => opts.onEnd?.();
-        utterance.onerror = () => opts.onEnd?.();
-
-        if (!isHalted) {
-            window.speechSynthesis.speak(utterance);
-        }
+        if (opts.onWord) stopTracking = followBrowserSpeech(utterance, opts.onWord);
+        const finish = () => {
+            if (generation !== id) return;
+            generation++;
+            stopTracking?.();
+            stopTracking = undefined;
+            opts.onEnd?.();
+        };
+        utterance.onstart = () => { if (generation === id) opts.onStart?.(); };
+        utterance.onend = finish;
+        utterance.onerror = finish;
+        try { window.speechSynthesis.speak(utterance); } catch { finish(); }
     };
 
-    if (window.speechSynthesis.getVoices().length > 0) {
-        pickVoice();
-    } else {
-        window.speechSynthesis.onvoiceschanged = pickVoice;
+    if (!window.speechSynthesis.getVoices().length && !(await browserVoiceAvailable())) {
+        if (id === generation) opts.onEnd?.();
+        return;
     }
+    if (id === generation) pickVoice();
 }

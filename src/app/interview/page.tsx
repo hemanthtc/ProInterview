@@ -1,4 +1,8 @@
 "use client";
+import { useInterviewReadiness } from "@/hooks/useInterviewReadiness";
+import { InterviewReadinessModal } from "@/components/interview/InterviewReadinessModal";
+import { useQuestionCaption, SynchronizedQuestion } from "@/components/interview/SynchronizedQuestion";
+
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
@@ -120,9 +124,22 @@ export default function InterviewRoom() {
     const [recordedBlobUrl, setRecordedBlobUrl] = useState<string | null>(null);
 
     // Neural TTS + 3D Realistic Avatar integration
+    const readiness = useInterviewReadiness();
+    const caption = useQuestionCaption();
+    const finishAfterSpeech = useRef(false);
+    const finishQuestion = () => {
+        setIsSpeaking(false);
+        caption.finish();
+        if (finishAfterSpeech.current && !isCallEndedRef.current) {
+            finishAfterSpeech.current = false;
+            void endCall();
+        }
+    };
     const avatarSpeech = useAvatarSpeech({
+        onPrepared: readiness.prepare,
+        onWord: caption.word,
         onStart: () => setIsSpeaking(true),
-        onEnd: () => setIsSpeaking(false),
+        onEnd: finishQuestion,
     });
     const avatarSpeechRef = useRef(avatarSpeech);
     useEffect(() => {
@@ -249,6 +266,7 @@ export default function InterviewRoom() {
 
     // Detect tab switch and window blur
     useEffect(() => {
+        if (readiness.open) return;
         const handleVisibilityChange = () => {
             if (document.hidden && !isCallEnded) {
                 addWarning("Tab switch detected! Stay on this page during the interview.");
@@ -268,7 +286,7 @@ export default function InterviewRoom() {
             document.removeEventListener("visibilitychange", handleVisibilityChange);
             window.removeEventListener("blur", handleWindowBlur);
         };
-    }, [isCallEnded, addWarning]);
+    }, [readiness.open, isCallEnded, addWarning]);
 
     // Face detection using canvas analysis
     const startFaceDetection = useCallback(() => {
@@ -348,7 +366,7 @@ export default function InterviewRoom() {
     const stopInterviewRuntime = useCallback(() => {
         stopFaceDetection();
         avatarSpeechRef.current?.stop();
-        window.speechSynthesis.cancel();
+        window.speechSynthesis?.cancel();
 
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
             try {
@@ -442,46 +460,17 @@ export default function InterviewRoom() {
 
         setResumeText(text || "");
 
-        let isMounted = true;
 
-        // Camera setup
-        const startCamera = async () => {
-            try {
-                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                    console.warn("Camera API not available.");
-                    if (isMounted) setVideoActive(false);
-                    return;
+        readiness.connect(stream => {
+            streamRef.current = stream;
+            videoElementsRef.current.forEach(node => {
+                if (node?.isConnected) {
+                    node.srcObject = stream;
+                    node.play().catch(() => {});
                 }
-                let stream: MediaStream;
-                try {
-                    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-                } catch {
-                    try {
-                        stream = await navigator.mediaDevices.getUserMedia({ video: true });
-                    } catch {
-                        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    }
-                }
-                streamRef.current = stream;
-                if (isMounted) {
-                    videoElementsRef.current.forEach((node) => {
-                        if (node && node.isConnected) {
-                            node.srcObject = stream;
-                            node.play().catch(() => {});
-                        }
-                    });
-                    setVideoActive(true);
-                    startSessionRecording(stream);
-                } else if (!isMounted) {
-                    stream.getTracks().forEach(track => track.stop());
-                    streamRef.current = null;
-                }
-            } catch (err) {
-                console.error("Camera access error:", err);
-                if (isMounted) setVideoActive(false);
-            }
-        };
-        startCamera();
+            });
+            setVideoActive(stream.getVideoTracks().length > 0);
+        });
 
         // Speech recognition setup
         if (typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
@@ -570,7 +559,7 @@ export default function InterviewRoom() {
                     triggerAiResponse(parsed.resumeText || text, parsed.messages || [], "I am back, please continue the interview from where we left off.", getStorageItem("interviewType") || "realistic");
                 }
                 
-                return () => { isMounted = false; stopFaceDetection(); window.speechSynthesis.cancel(); };
+                return () => { isCallEndedRef.current = true; stopCamera(); stopFaceDetection(); window.speechSynthesis?.cancel(); };
             }
         }
 
@@ -591,7 +580,6 @@ export default function InterviewRoom() {
         }
 
         return () => {
-            isMounted = false;
             isCallEndedRef.current = true;
             stopSpeechInterviewText();
             stopCamera();
@@ -600,16 +588,22 @@ export default function InterviewRoom() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    useEffect(() => {
+        if (!readiness.open && streamRef.current && !isCallEndedRef.current) {
+            startSessionRecording(streamRef.current);
+        }
+    }, [readiness.open, startSessionRecording]);
+
     // Start/stop face detection when video toggles
     useEffect(() => {
-        if (videoActive) {
+        if (videoActive && !readiness.open) {
             // Small delay to let video stream initialize
             const timer = setTimeout(() => startFaceDetection(), 3000);
             return () => clearTimeout(timer);
         } else {
             stopFaceDetection();
         }
-    }, [videoActive, startFaceDetection, stopFaceDetection]);
+    }, [readiness.open, videoActive, startFaceDetection, stopFaceDetection]);
 
     const cycleTheme = () => {
         let nextTheme: "dark" | "light" | "eyeprotect" = "dark";
@@ -623,6 +617,7 @@ export default function InterviewRoom() {
     };
 
     const triggerAiResponse = async (resume: string, history: { role: string, content: string, attachment?: string }[], nextMessage: string, forceType?: string, attachment?: string) => {
+        const retryOpening = () => void triggerAiResponse(resume, history, nextMessage, forceType, attachment);
         setIsLoading(true);
         try {
             const interviewType = forceType || getStorageItem("interviewType") || "realistic";
@@ -661,6 +656,7 @@ export default function InterviewRoom() {
 
             const sessionToken = getStorageItem("sessionToken");
             const res = await fetch("/api/interviewer", {
+                signal: AbortSignal.timeout(90000),
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -692,6 +688,7 @@ export default function InterviewRoom() {
 
             if (isCallEndedRef.current) return;
 
+            if (!data.message && readiness.failed(retryOpening)) return;
             if (data.message) {
                 const rawAiMessage = data.message;
                 const hasCodeMode = /\[MODE:\s*CODE\]/i.test(rawAiMessage);
@@ -705,6 +702,9 @@ export default function InterviewRoom() {
                     .replace(/\[TERMINATE\]/gi, "")
                     .trim();
 
+                // The existing interviewer endpoints also return an HTTP 200 on quota/provider failure.
+                if ((!res.ok || !cleanMessage || cleanMessage.includes("having trouble reaching the interview engine right now")) && readiness.failed(retryOpening)) return;
+                readiness.questionReady();
                 if (hasCodeMode) {
                     setInteractionMode("code");
                     const codeBlockMatch = cleanMessage.match(/```(?:[a-zA-Z0-9_-]+)?\s*([\s\S]*?)```/);
@@ -729,13 +729,12 @@ export default function InterviewRoom() {
                     }
                 }
 
+                caption.begin(cleanMessage);
+                finishAfterSpeech.current = hasTerminate;
                 setMessages(prev => [...prev, { role: "assistant", content: cleanMessage }]);
                 speakText(cleanMessage);
 
-                if (hasTerminate) {
-                    // End call automatically when the AI signals it's time
-                    setTimeout(() => endCall(), 3000);
-                }
+                if (!cleanMessage) finishQuestion();
             } else if (data.error) {
                 const errorMsg = "API Error: " + data.error;
                 setMessages(prev => [...prev, { role: "assistant", content: errorMsg }]);
@@ -746,6 +745,7 @@ export default function InterviewRoom() {
         } catch (err) {
             console.error("Error fetching AI response", err);
             if (isCallEndedRef.current) return;
+            if (readiness.failed(retryOpening)) return;
             setMessages(prev => [...prev, { role: "assistant", content: "Network error: " + (err as Error).message }]);
         } finally {
             if (!isCallEndedRef.current) {
@@ -791,7 +791,7 @@ export default function InterviewRoom() {
         if (!textToSend.trim() && !attachment) return;
         if (isLoadingRef.current) return;
         avatarSpeech.stop();
-        window.speechSynthesis.cancel();
+        window.speechSynthesis?.cancel();
         setIsSpeaking(false);
 
         // Take a camera snapshot if video is active
@@ -918,7 +918,7 @@ export default function InterviewRoom() {
 
         avatarSpeechRef.current?.stop();
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
-            try { window.speechSynthesis.cancel(); } catch {}
+            try { window.speechSynthesis?.cancel(); } catch {}
         }
         setIsSpeaking(false);
         speechStartedAtRef.current = Date.now();
@@ -1149,7 +1149,7 @@ export default function InterviewRoom() {
     };
 
     const toggleVideo = async () => {
-        if (videoActive) {
+        if (videoActive && !readiness.open) {
             stopCamera();
             setVideoActive(false);
         } else {
@@ -1763,6 +1763,7 @@ export default function InterviewRoom() {
                 </motion.div>
             )}
 
+            <InterviewReadinessModal readiness={readiness} />
             <main className={`flex-grow flex flex-col lg:flex-row ${isWorkspaceMaximized ? "p-1 lg:p-2" : "p-4 lg:p-6"} gap-4 lg:gap-6 relative ${interactionMode !== "chat" ? "max-w-none px-2 lg:px-4 lg:overflow-hidden" : "max-w-7xl"} mx-auto w-full min-h-0`}>
                 {interactionMode === "chat" ? (
                     <>
@@ -1773,7 +1774,7 @@ export default function InterviewRoom() {
                                 {/* AI Video - 3D Realistic Neural Avatar (mount only one WebGL instance) */}
                                 <div className="relative bg-[#0a0a14] rounded-2xl overflow-hidden border border-white/10 shadow-[0_0_40px_rgba(79,70,229,0.1)] flex items-center justify-center min-h-[300px]">
                                     {isDesktopViewport === true && (
-                                        <RealisticHumanRenderer
+                                        <RealisticHumanRenderer key={readiness.avatarAttempt} onReady={readiness.rendered}
                                             state={avatarSpeech.state}
                                             currentViseme={avatarSpeech.currentViseme}
                                             visemeIntensity={avatarSpeech.visemeIntensity}
@@ -1812,7 +1813,7 @@ export default function InterviewRoom() {
                                 {/* AI Video - 3D Realistic Neural Avatar (mount only one WebGL instance) */}
                                 <div className="relative flex items-center justify-center z-0 w-full h-full">
                                     {isDesktopViewport === false && (
-                                        <RealisticHumanRenderer
+                                        <RealisticHumanRenderer key={readiness.avatarAttempt} onReady={readiness.rendered}
                                             state={avatarSpeech.state}
                                             currentViseme={avatarSpeech.currentViseme}
                                             visemeIntensity={avatarSpeech.visemeIntensity}
@@ -1928,7 +1929,7 @@ export default function InterviewRoom() {
                                                     <img src={msg.attachment} alt="Attachment" className="max-w-full h-auto rounded-xl mb-2 border border-white/20" />
                                                 )}
                                                 <span className={(msg.role !== 'user' && isSpeaking && idx === displayMessages.length - 1) ? "relative z-10 text-white drop-shadow-md" : ""}>
-                                                    {msg.content.replace(/\[MODE:\s*(?:CHAT|CODE|DRAW)\]/gi, "").replace(/\[TERMINATE\]/gi, "").trim()}
+                                                    {msg.role === "assistant" && idx === displayMessages.length - 1 ? <SynchronizedQuestion text={msg.content} caption={caption} /> : msg.content.replace(/\[MODE:\s*(?:CHAT|CODE|DRAW)\]/gi, "").replace(/\[TERMINATE\]/gi, "").trim()}
                                                 </span>
                                             </div>
                                         </div>
@@ -2038,7 +2039,7 @@ export default function InterviewRoom() {
                                                     {msg.attachment && (
                                                         <img src={msg.attachment} alt="Attachment" className="max-w-full h-auto rounded-xl mb-2 border border-white/20" />
                                                     )}
-                                                    <span className={(msg.role !== 'user' && isSpeaking && idx === displayMessages.length - 1) ? "relative z-10 text-white drop-shadow-md" : ""}>{msg.content}</span>
+                                                    <span className={(msg.role !== 'user' && isSpeaking && idx === displayMessages.length - 1) ? "relative z-10 text-white drop-shadow-md" : ""}>{msg.role === "assistant" && idx === displayMessages.length - 1 ? <SynchronizedQuestion text={msg.content} caption={caption} /> : msg.content}</span>
                                                 </div>
                                             </div>
                                         ));

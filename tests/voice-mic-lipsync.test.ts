@@ -130,6 +130,7 @@ function makeSpeechResults(segments: Array<{ text: string; isFinal: boolean }>) 
 // Minimal React hooks harness to exercise real useAvatarSpeech without @testing-library/react
 async function createAvatarSpeechHarness(options: {
     ttsEndpoint?: string;
+    onPrepared?: (kind: string) => Promise<void>;
     onStart?: () => void;
     onEnd?: () => void;
     wasmSynthesize?: (text: string) => Promise<{ audio_base64: string; visemes: Array<{ viseme: string; time: number; intensity: number }>; sample_rate: number; duration_seconds: number; engine: string } | null>;
@@ -139,7 +140,8 @@ async function createAvatarSpeechHarness(options: {
         onViseme: (v: string, intensity: number) => void,
         onEnded: () => void,
         onEnergy?: (e: number) => void,
-        spokenText?: string
+        spokenText?: string,
+        cues?: { start: () => void }
     ) => Promise<{ status: "completed" | "cancelled" | "error"; error?: string }>;
     stopPlaybackImpl?: () => void;
 }) {
@@ -176,7 +178,8 @@ async function createAvatarSpeechHarness(options: {
     const wasmSynthesize = vi.fn(options.wasmSynthesize ?? (async () => null));
     const playSpeechWithVisemes = vi.fn(
         options.playImpl ??
-            (async (_audio, _visemes, _onV, onEnded) => {
+            (async (_audio, _visemes, _onV, onEnded, _energy, _text, cues) => {
+                cues?.start();
                 onEnded();
                 return { status: "completed" as const };
             })
@@ -201,6 +204,7 @@ async function createAvatarSpeechHarness(options: {
                 liveLipSync,
                 unlockAudioContext,
                 stopPlayback,
+                predecodeAudio: vi.fn(async () => ({ duration: 1 })),
                 playSpeechWithVisemes,
             },
         };
@@ -209,6 +213,7 @@ async function createAvatarSpeechHarness(options: {
     const mod = await import("../src/hooks/useAvatarSpeech");
     const hook = mod.useAvatarSpeech({
         ttsEndpoint: options.ttsEndpoint ?? "/api/tts/synthesize",
+        onPrepared: options.onPrepared,
         onStart: options.onStart,
         onEnd: options.onEnd,
     });
@@ -303,6 +308,10 @@ describe("Voice, Microphone, and 3D Lip-Sync Repair Suite (15 Scenarios)", () =>
         const onStart = vi.fn();
         const onEnd = vi.fn();
         const harness = await createAvatarSpeechHarness({
+            onPrepared: async kind => {
+                expect(kind).toBe("Neural voice");
+                expect(onStart).not.toHaveBeenCalled();
+            },
             wasmSynthesize: async () => {
                 throw new Error("WASM synthesis crashed");
             },

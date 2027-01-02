@@ -12,6 +12,7 @@ import { avatarAudioService } from "@/services/avatarAudioService";
 export type AvatarState = "idle" | "listening" | "thinking" | "speaking" | "interrupted" | "error";
 
 export interface RealisticHumanRendererProps {
+    onReady?: (ok: boolean) => void;
     state?: AvatarState;
     currentViseme?: string;
     visemeIntensity?: number;
@@ -22,6 +23,7 @@ export interface RealisticHumanRendererProps {
 }
 
 export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
+    onReady,
     state = "idle",
     currentViseme = "sil",
     visemeIntensity = 0,
@@ -113,11 +115,18 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
         camera.position.set(0, 0.12, 3.35);
 
         // 2. High-Performance WebGL Renderer with ACES Tone Mapping
-        const renderer = new THREE.WebGLRenderer({
+        let loaded = false, reported = false;
+        let renderer: THREE.WebGLRenderer;
+        try {
+            renderer = new THREE.WebGLRenderer({
             antialias: true,
             alpha: true,
             powerPreference: "high-performance",
         });
+        } catch {
+            onReady?.(false);
+            return;
+        }
         renderer.setSize(width, height);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -331,10 +340,12 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                 });
 
                 modelGroup.add(root);
+                loaded = true;
             },
 
             undefined,
             (err) => {
+                if (!isDisposed) onReady?.(false);
                 console.warn(`Could not load avatar model from ${modelUrl}:`, err);
             }
         );
@@ -637,6 +648,10 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
 
             // Render Frame
             renderer.render(scene, camera);
+            if (loaded && !reported) {
+                reported = true;
+                onReady?.(true);
+            }
         };
 
         renderLoop();
@@ -684,7 +699,7 @@ export const RealisticHumanRenderer: React.FC<RealisticHumanRendererProps> = ({
                 container.removeChild(renderer.domElement);
             }
         };
-    }, [modelUrl, transcoderPath]);
+    }, [modelUrl, transcoderPath, onReady]);
 
     return (
         <div className={`relative flex items-center justify-center overflow-hidden select-none ${className}`}>
